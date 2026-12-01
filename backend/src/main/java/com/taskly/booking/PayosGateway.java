@@ -45,10 +45,10 @@ class PayosGateway {
         }
     }
 
-    PaymentLink lookup(long order) {
+    PaymentLink lookup(long order, String linkId) {
         requireEnabled();
         try {
-            return client.paymentRequests().get(order);
+            return linkId == null ? client.paymentRequests().get(order) : client.paymentRequests().get(linkId);
         } catch (APIException ex) {
             if (ex.getErrorCode().filter("101"::equals).isPresent()) return null;
             throw unavailable();
@@ -57,10 +57,10 @@ class PayosGateway {
         }
     }
 
-    PaymentLink cancel(long order) {
+    PaymentLink cancel(String linkId) {
         requireEnabled();
         try {
-            return client.paymentRequests().cancel(order, "TaskLy: huy yeu cau thanh toan");
+            return client.paymentRequests().cancel(linkId, "TaskLy: huy yeu cau thanh toan");
         } catch (PayOSException ex) {
             throw unavailable();
         }

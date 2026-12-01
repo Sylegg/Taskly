@@ -105,7 +105,7 @@ public class PayosBookingService {
             lockOwner((UUID) booking.get("customer_id"));
             lockTask(task);
             var current = byTask(task);
-            var link = gateway.lookup(event.getOrderCode());
+            var link = gateway.lookup(event.getOrderCode(), event.getPaymentLinkId());
             if (link == null || !event.getPaymentLinkId().equals(link.getId()) || link.getTransactions() == null
                     || link.getTransactions().stream().noneMatch(t -> event.getReference().equals(t.getReference()) && event.getAmount().equals(t.getAmount()))) {
                 return;
@@ -129,7 +129,7 @@ public class PayosBookingService {
                 return view(row, true);
             }
             long code = amount(row,"order_code");
-            var link = gateway.lookup(code);
+            var link = gateway.lookup(code, (String)row.get("link_id"));
             if (link == null) {
                 if (!"CREATING".equals(status) || row.get("link_id") != null) throw PayosGateway.unavailable();
                 if (cancel || !instant(row.get("expires_at")).isAfter(now.plusSeconds(10))) {
@@ -153,7 +153,7 @@ public class PayosBookingService {
                 // Close that unpresentable link before allowing a new quote to generate another one.
                 boolean missingQr = "CREATING".equals(status) && row.get("qr_payload") == null
                         && link.getAmountPaid()==0 && link.getTransactions().isEmpty();
-                if ((cancel || missingQr) && OPEN.contains(link.getStatus().name())) link = gateway.cancel(code);
+                if ((cancel || missingQr) && OPEN.contains(link.getStatus().name())) link = gateway.cancel(link.getId());
                 apply(row, link);
             }
             return view(byTask(task), customerView);

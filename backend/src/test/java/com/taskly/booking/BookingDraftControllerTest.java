@@ -66,8 +66,8 @@ class BookingDraftControllerTest {
         when(payos.verify(anyMap())).thenReturn(webhook(123, "sample", 100000L));
         mvc.perform(post("/api/v1/webhooks/payos").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isOk());
-        verify(payos,never()).lookup(123L);
-        when(payos.lookup(code)).thenReturn(link(code,PaymentLinkStatus.UNDERPAID,40000L,transfer("first",40000L)));
+        verify(payos,never()).lookup(eq(123L),any());
+        when(payos.lookup(code,"integration-link")).thenReturn(link(code,PaymentLinkStatus.UNDERPAID,40000L,transfer("first",40000L)));
         when(payos.verify(anyMap())).thenReturn(webhook(code,"wrong",100000L));
         bank.webhook(Map.of());
         assertEquals(0,bank.pending(owner).get("received_amount") instanceof Number n ? n.longValue() : -1);
@@ -81,7 +81,7 @@ class BookingDraftControllerTest {
         assertNotEquals(data.get("qr_image").asText(),partial.get("qr_image"));
         assertEquals("DRAFT",partial.get("task_status"));
 
-        when(payos.lookup(code)).thenReturn(link(code,PaymentLinkStatus.PAID,110000L,transfer("first",40000L),transfer("second",70000L)));
+        when(payos.lookup(code,"integration-link")).thenReturn(link(code,PaymentLinkStatus.PAID,110000L,transfer("first",40000L),transfer("second",70000L)));
         var reconciled=bank.adminStatus(task,true);
         assertEquals("PAID",reconciled.get("status"));
         assertEquals("POSTED",reconciled.get("task_status"));
@@ -109,13 +109,13 @@ class BookingDraftControllerTest {
         long code=((Number)started.get("order_code")).longValue();
         assertEquals(0L,checkout.availableBalance(owner));
         var partial=transfer("partial",30000L);
-        when(payos.lookup(code)).thenReturn(linkForAmount(code,PaymentLinkStatus.UNDERPAID,80000L,30000L,partial));
+        when(payos.lookup(code,"integration-link")).thenReturn(linkForAmount(code,PaymentLinkStatus.UNDERPAID,80000L,30000L,partial));
         var closed=cancel ? PaymentLinkStatus.CANCELLED : PaymentLinkStatus.EXPIRED;
         if (cancel) {
-            when(payos.cancel(code)).thenReturn(linkForAmount(code,closed,80000L,30000L,partial));
+            when(payos.cancel("integration-link")).thenReturn(linkForAmount(code,closed,80000L,30000L,partial));
             assertEquals(closed.name(),bank.cancel(owner,task).get("status"));
         } else {
-            when(payos.lookup(code)).thenReturn(linkForAmount(code,closed,80000L,30000L,partial));
+            when(payos.lookup(code,"integration-link")).thenReturn(linkForAmount(code,closed,80000L,30000L,partial));
             assertEquals(closed.name(),bank.adminStatus(task,true).get("status"));
         }
         assertEquals("DRAFT",db.queryForObject("SELECT status FROM tasks WHERE id=?",String.class,task));
@@ -610,4 +610,3 @@ class BookingDraftControllerTest {
         mvc.perform(post("/api/v1/users/me/booking-quotes").with(customer).contentType(MediaType.APPLICATION_JSON).content(payload.replace("\"65\"","\"0\""))).andExpect(status().isUnprocessableEntity());
     }
 }
-
