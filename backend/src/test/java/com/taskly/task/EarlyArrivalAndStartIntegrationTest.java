@@ -783,7 +783,8 @@ public class EarlyArrivalAndStartIntegrationTest {
         mvc.perform(post(job + "/payment-received").with(partner)).andExpect(status().isOk());
         mvc.perform(get(walletHistory).with(partner)).andExpect(status().isOk())
             .andExpect(jsonPath("$.data.settlements.length()").value(1))
-            .andExpect(jsonPath("$.data.settlements[0].payment_status").value("PAID"));
+            .andExpect(jsonPath("$.data.settlements[0].payment_status").value("PAID"))
+            .andExpect(jsonPath("$.data.settlements[0].receipt_confirmed_at").isNotEmpty());
         mvc.perform(get(activity).with(customer)).andExpect(status().isOk())
             .andExpect(jsonPath("$.data.task.status").value(collectsCash ? "PAID" : "COMPLETED"))
             .andExpect(jsonPath("$.data.task.customerConfirmedAt").isNotEmpty())

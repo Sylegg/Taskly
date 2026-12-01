@@ -47,6 +47,7 @@ public class PartnerWalletController {
   UUID owner = UUID.fromString(jwt.getSubject());
   var settlements = db.queryForList("""
    SELECT s.task_id, s.method, s.created_at, s.wallet_delta, t.service_name_snapshot AS service_name,
+     t.partner_payment_confirmed_at AS receipt_confirmed_at,
      p.status AS payment_status, t.budget_amount AS order_amount, p.balance_amount,
      CASE WHEN s.method='CASH' THEN t.budget_amount-p.balance_amount ELSE 0 END AS cash_amount,
      CASE WHEN s.method='CASH' THEN p.balance_amount-s.wallet_delta ELSE t.budget_amount-s.wallet_delta END AS platform_fee,

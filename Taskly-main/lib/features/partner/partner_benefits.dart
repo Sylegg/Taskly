@@ -120,6 +120,8 @@ class _PartnerBenefitsState extends State<PartnerBenefits> {
             const SizedBox(height: 4),
             Text('${entry['service_name']} · #$orderCode'),
             Text('$date · $paymentMethod'),
+            if (entry['receipt_confirmed_at'] != null)
+              Text('Đã xác nhận nhận tiền lúc ${_historyDate(entry['receipt_confirmed_at'])}'),
             const SizedBox(height: 10),
             Text('Giá trị đơn  ${_formatMoney(amount)}'),
             if (balanceUsed > 0)

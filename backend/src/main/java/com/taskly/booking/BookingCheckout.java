@@ -150,12 +150,19 @@ public class BookingCheckout {
  @Transactional public void cashReceived(UUID partner,UUID id){confirmReceipt(partner,id,true);}
  @Transactional public void paymentReceived(UUID partner,UUID id){confirmReceipt(partner,id,false);}
  private void confirmReceipt(UUID partner,UUID id,boolean cashOnly){
-  var rows=db.queryForList("SELECT t.status,t.partner_payment_confirmed_at,p.method,p.status AS payment_status FROM tasks t JOIN task_booking_payments p ON p.task_id=t.id WHERE t.id=? AND t.tasker_id=? FOR UPDATE",id,partner);
+  com.taskly.task.PartnerWorkPolicy.lock(db,partner);
+  var rows=db.queryForList("""
+    SELECT t.status,t.partner_payment_confirmed_at,p.method,p.status AS payment_status,
+      EXISTS (SELECT 1 FROM partner_task_settlements s WHERE s.task_id=t.id) AS settled
+    FROM tasks t JOIN task_booking_payments p ON p.task_id=t.id
+    WHERE t.id=? AND t.tasker_id=? FOR UPDATE
+    """,id,partner);
   if(rows.isEmpty())throw fail("TASK_NOT_FOUND","Không tìm thấy công việc của bạn.");var t=rows.getFirst();
   if((cashOnly && !"CASH".equals(t.get("method"))) || !Set.of("COMPLETED","PAID").contains(t.get("status")))throw fail("CASH_NOT_READY","Chỉ xác nhận nhận tiền sau khi hoàn thành công việc.");
-  if(t.get("partner_payment_confirmed_at")!=null)return;
   boolean collectingCash="CASH".equals(t.get("method")) && "AWAITING_CASH".equals(t.get("payment_status"));
   if(!collectingCash && !"PAID".equals(t.get("payment_status")))throw fail("PAYMENT_NOT_READY","Thanh toán chưa được hoàn tất. Vui lòng kiểm tra trước khi xác nhận.");
+  if(!Boolean.TRUE.equals(t.get("settled")))com.taskly.task.PartnerTaskSettlement.settle(db,id,partner);
+  if(t.get("partner_payment_confirmed_at")!=null)return;
   var now=Timestamp.from(clock.instant());
   if(collectingCash)db.update("UPDATE task_booking_payments SET status='PAID' WHERE task_id=?",id);
   String next=collectingCash?"PAID":t.get("status").toString();

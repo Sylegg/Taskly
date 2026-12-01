@@ -54,6 +54,7 @@ void main() {
                           'service_name': 'Giặt ủi',
                           'method': 'BANK',
                           'payment_status': 'PAID',
+                    'receipt_confirmed_at': '2026-12-01T10:04:00Z',
                           'created_at': '2026-12-01T10:00:00Z',
                           'order_amount': 70000,
                           'balance_amount': 0,
@@ -97,6 +98,7 @@ void main() {
       expect(find.text('Biến động ví  0đ'), findsOneWidget);
       expect(find.text('Giặt ủi · #B2222222'), findsOneWidget);
       expect(find.text('Biến động ví  +63.000đ'), findsOneWidget);
+      expect(find.textContaining('Đã xác nhận nhận tiền lúc'), findsOneWidget);
       expect(find.text('Phí nền tảng  7.000đ'), findsNWidgets(2));
 
       await tester.tap(find.byTooltip('Đóng'));
