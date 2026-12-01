@@ -3,7 +3,6 @@ package com.taskly.task;
 import com.taskly.common.api.ApiResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import com.fasterxml.jackson.annotation.JsonAlias;
@@ -39,7 +38,7 @@ public class EarlyStartController {
     ) {}
 
     public record CreateEarlyStartRequest(
-        @NotNull Instant requestedStartAt,
+        Instant requestedStartAt,
         @Size(max = 500) String reason,
         String requestId
     ) {}

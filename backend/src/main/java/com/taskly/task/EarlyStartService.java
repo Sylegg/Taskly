@@ -363,6 +363,7 @@ public class EarlyStartService {
         Instant scheduledAt = toInstant(task.get("scheduled_at"));
         Instant serverNow = clock.instant();
         if (!serverNow.isBefore(scheduledAt)) throw new ExpiredEarlyStartRequestException();
+        if (requestedStartAt == null) requestedStartAt = serverNow;
 
         if (!requestedStartAt.isBefore(scheduledAt)) {
             throw new DomainException("INVALID_START_TIME", "Giờ đề nghị bắt đầu sớm phải trước giờ hẹn ban đầu.", HttpStatus.BAD_REQUEST);

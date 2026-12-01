@@ -1095,44 +1095,23 @@ class _TaskActivityDetailState extends State<TaskActivityDetail>
     int durationMinutes,
   ) async {
     final eligibility = (_detail?['earlyStart'] as Map?) ?? {};
-    final openedAt = DateTime.now();
-    final serverNow = _parseDt(eligibility['serverNow']) ?? openedAt;
-    DateTime currentTime() =>
-        serverNow.add(DateTime.now().difference(openedAt));
     final maxEarlyMinutes =
         (eligibility['maxEarlyStartMinutes'] as num?)?.toInt() ?? 60;
     final earliest = scheduledDt.subtract(Duration(minutes: maxEarlyMinutes));
-    final firstAllowed = earliest.isAfter(currentTime())
-        ? earliest
-        : currentTime();
-    final nextMinute = DateTime(
-      firstAllowed.year,
-      firstAllowed.month,
-      firstAllowed.day,
-      firstAllowed.hour,
-      firstAllowed.minute,
-    ).add(const Duration(minutes: 1));
-    var selectedStart = nextMinute.isBefore(scheduledDt)
-        ? nextMinute
-        : firstAllowed;
-    DateTime effectiveStart(DateTime value, DateTime now) =>
-        value.isBefore(now) &&
-            now.difference(value) < const Duration(minutes: 1)
-        ? now
-        : value;
-    bool validStart(DateTime value) =>
-        !value.isBefore(currentTime().subtract(const Duration(seconds: 59))) &&
-        !value.isBefore(earliest) &&
-        value.isBefore(scheduledDt) &&
-        currentTime().isBefore(scheduledDt);
-
+    bool canSendAt(DateTime now) =>
+        !now.isBefore(earliest) && now.isBefore(scheduledDt);
+    final clockUpdates = Stream<int>.periodic(
+      const Duration(seconds: 1),
+      (tick) => tick,
+    );
     var reason = '';
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) {
-          final reqStart = effectiveStart(selectedStart, currentTime());
+      builder: (ctx) => StreamBuilder<int>(
+        stream: clockUpdates,
+        builder: (ctx, _) {
+          final reqStart = _serverNow;
           final propEnd = reqStart.add(Duration(minutes: durationMinutes));
 
           return AlertDialog(
@@ -1177,196 +1156,120 @@ class _TaskActivityDetailState extends State<TaskActivityDetail>
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Hiện tại: ${_formatDateTime(currentTime().toIso8601String())}',
+                    'Hiện tại: ${_formatDateTime(reqStart.toIso8601String())}',
                   ),
                   Text(
                     'Lịch hẹn của đơn: ${_formatDateTime(scheduledDt.toIso8601String())}',
                   ),
-                  Text('Có thể đề nghị sớm tối đa $maxEarlyMinutes phút.'),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.calendar_month),
-                    label: Text(
-                      _formatDateTime(selectedStart.toIso8601String()),
-                    ),
-                    onPressed: () async {
-                      final lower = earliest.isAfter(currentTime())
-                          ? earliest
-                          : currentTime();
-                      if (!lower.isBefore(scheduledDt)) return;
-                      final date = await showDatePicker(
-                        context: ctx,
-                        initialDate: selectedStart.isBefore(lower)
-                            ? lower
-                            : selectedStart,
-                        firstDate: lower,
-                        lastDate: scheduledDt,
-                      );
-                      if (date == null || !ctx.mounted) return;
-                      final time = await showTimePicker(
-                        context: ctx,
-                        initialTime: TimeOfDay.fromDateTime(selectedStart),
-                      );
-                      if (time == null || !ctx.mounted) return;
-                      final candidate = DateTime(
-                        date.year,
-                        date.month,
-                        date.day,
-                        time.hour,
-                        time.minute,
-                      );
-                      if (!validStart(candidate)) {
-                        ScaffoldMessenger.of(ctx).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Chọn giờ từ hiện tại, trước lịch hẹn và trong giới hạn làm sớm.',
-                            ),
+                  if (reqStart.isBefore(earliest))
+                    Text(
+                      'Bạn có thể gửi đề nghị từ ${_formatDateTime(earliest.toIso8601String())}.',
+                    )
+                  else if (!canSendAt(reqStart))
+                    const Text('Đã đến giờ hẹn của đơn.'),
+                  if (canSendAt(reqStart)) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              const Text(
+                                'Giờ đề nghị mới:',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                              Text(
+                                '${_formatDateTime(reqStart.toIso8601String())} – ${_formatDateTime(propEnd.toIso8601String())}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0284C7),
+                                ),
+                              ),
+                            ],
                           ),
-                        );
-                        return;
-                      }
-                      setDlgState(() => selectedStart = candidate);
-                    },
-                  ),
-                  const Text(
-                    'Chọn thời gian đề nghị bắt đầu sớm:',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F172A),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              const Text(
+                                'Thời lượng dịch vụ:',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                              Text(
+                                '$durationMinutes phút (Không đổi)',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          const Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                'Giá dịch vụ:',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                              Text(
+                                'Giữ nguyên (Không phát sinh)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF059669),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [15, 30, 45, 60].map((mins) {
-                      final proposed = scheduledDt.subtract(
-                        Duration(minutes: mins),
-                      );
-                      final isSel = selectedStart.isAtSameMomentAs(proposed);
-                      final timeStr = _formatDateTime(
-                        proposed.toIso8601String(),
-                      );
-                      return ChoiceChip(
-                        label: Text('$mins phút ($timeStr)'),
-                        selected: isSel,
-                        selectedColor: const Color(0xFF2563EB),
-                        labelStyle: TextStyle(
-                          color: isSel ? Colors.white : const Color(0xFF334155),
-                          fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                    const SizedBox(height: 12),
+                    TextField(
+                      onChanged: (value) => reason = value,
+                      decoration: InputDecoration(
+                        labelText: 'Lý do xin làm sớm (tùy chọn)',
+                        labelStyle: const TextStyle(fontSize: 12),
+                        hintText: 'Ví dụ: Đã đến nơi sớm, sẵn sàng làm ngay',
+                        hintStyle: const TextStyle(
                           fontSize: 12,
+                          color: Color(0xFF94A3B8),
                         ),
-                        onSelected: validStart(proposed)
-                            ? (val) {
-                                if (val)
-                                  setDlgState(() => selectedStart = proposed);
-                              }
-                            : null,
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            const Text(
-                              'Giờ đề nghị mới:',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Color(0xFF64748B),
-                              ),
-                            ),
-                            Text(
-                              '${_formatDateTime(reqStart.toIso8601String())} – ${_formatDateTime(propEnd.toIso8601String())}',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF0284C7),
-                              ),
-                            ),
-                          ],
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
                         ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            const Text(
-                              'Thời lượng dịch vụ:',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Color(0xFF64748B),
-                              ),
-                            ),
-                            Text(
-                              '$durationMinutes phút (Không đổi)',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF0F172A),
-                              ),
-                            ),
-                          ],
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
                         ),
-                        const SizedBox(height: 6),
-                        const Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            Text(
-                              'Giá dịch vụ:',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Color(0xFF64748B),
-                              ),
-                            ),
-                            Text(
-                              'Giữ nguyên (Không phát sinh)',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF059669),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    onChanged: (value) => reason = value,
-                    decoration: InputDecoration(
-                      labelText: 'Lý do xin làm sớm (tùy chọn)',
-                      labelStyle: const TextStyle(fontSize: 12),
-                      hintText: 'Ví dụ: Đã đến nơi sớm, sẵn sàng làm ngay',
-                      hintStyle: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF94A3B8),
                       ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
+                      maxLines: 2,
+                      maxLength: 500,
                     ),
-                    maxLines: 2,
-                    maxLength: 500,
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -1379,7 +1282,7 @@ class _TaskActivityDetailState extends State<TaskActivityDetail>
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xFF2563EB),
                 ),
-                onPressed: validStart(selectedStart)
+                onPressed: canSendAt(reqStart)
                     ? () => Navigator.pop(ctx, true)
                     : null,
                 child: const Text('Gửi đề nghị cho Khách'),
@@ -1391,11 +1294,12 @@ class _TaskActivityDetailState extends State<TaskActivityDetail>
     );
 
     if (confirmed == true && mounted) {
-      final reqStart = effectiveStart(selectedStart, currentTime());
-      if (!validStart(reqStart)) {
+      if (!canSendAt(_serverNow)) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Giờ đề nghị đã qua. Vui lòng chọn lại.'),
+            content: Text(
+              'Giờ gửi đề nghị đã thay đổi. Vui lòng mở lại để kiểm tra.',
+            ),
           ),
         );
         await _load();
@@ -1406,10 +1310,7 @@ class _TaskActivityDetailState extends State<TaskActivityDetail>
         await widget.session.request(
           '/partner/jobs/${widget.id}/early-start-requests',
           method: 'POST',
-          body: {
-            'requestedStartAt': reqStart.toUtc().toIso8601String(),
-            'reason': reason.trim(),
-          },
+          body: {'reason': reason.trim()},
         );
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(

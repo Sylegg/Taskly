@@ -152,12 +152,29 @@ void main() {
     await tester.tap(find.text('Gửi đề nghị cho Khách'));
     await tester.pumpAndSettle();
     final sent = server.proposals.single;
-    final requested = DateTime.parse(sent['requestedStartAt'] as String);
-    expect(requested.isBefore(server.scheduled), isTrue);
-    expect(requested.isBefore(server.now), isFalse);
+    expect(sent.containsKey('requestedStartAt'), isFalse);
     expect(sent['reason'], 'Khách có thể tiếp sớm');
     expect(find.textContaining('Đang chờ khách duyệt'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Partner cannot propose a future hour outside the early window', (
+    tester,
+  ) async {
+    final server = _BookingServer()..requestStatus = 'REJECTED';
+    server.taskStatus = 'ACCEPTED';
+    server.scheduled = server.base.add(const Duration(days: 1));
+    await _open(tester, server, partner: true, width: 360);
+    final button = find.text('Gửi yêu cầu đến / làm sớm');
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Bạn có thể gửi đề nghị từ'), findsOneWidget);
+    expect(find.byIcon(Icons.calendar_month), findsNothing);
+    expect(find.byType(ChoiceChip), findsNothing);
+    final send = find.widgetWithText(FilledButton, 'Gửi đề nghị cho Khách');
+    expect(tester.widget<FilledButton>(send).onPressed, isNull);
+    expect(server.proposals, isEmpty);
   });
 
   testWidgets(

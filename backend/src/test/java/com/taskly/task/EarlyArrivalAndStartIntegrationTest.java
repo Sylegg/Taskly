@@ -246,6 +246,26 @@ public class EarlyArrivalAndStartIntegrationTest {
         assertEquals(req.id(), customerRequests.getFirst().id());
     }
 
+    @Test
+    void partnerCanRequestServerTimeOnlyInsideTheEarlyStartWindow() throws Exception {
+        var partner = jwt().jwt(token -> token.subject(partnerUser.getId().toString()))
+            .authorities(new SimpleGrantedAuthority("ROLE_TASKER"));
+        Instant before = Instant.now();
+        var tomorrow = createBooking("Đơn hẹn ngày mai", before.plus(Duration.ofDays(1)), 120, "ACCEPTED", partnerUser.getId());
+        postJson("/api/v1/partner/jobs/" + tomorrow.getId() + "/early-start-requests", partner, Map.of("reason", ""))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error.code").value("MAX_EARLY_LIMIT_EXCEEDED"));
+
+        var nearby = createBooking("Đơn xin làm ngay", before.plus(Duration.ofMinutes(30)), 120, "ACCEPTED", partnerUser.getId());
+        postJson("/api/v1/partner/jobs/" + nearby.getId() + "/early-start-requests", partner, Map.of("reason", ""))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.status").value("PENDING"));
+        var request = earlyStartService.getEarlyStartRequests(nearby.getId()).getFirst();
+        assertEquals(request.requestedAt(), request.requestedStartAt());
+        assertFalse(request.requestedStartAt().isBefore(before));
+        assertEquals(request.requestedStartAt().plus(Duration.ofHours(2)), request.proposedEndAt());
+    }
+
     // ==========================================
     // CASE 6: Customer approves early start -> Start allowed after check-in, actualStartedAt recorded
     // ==========================================
