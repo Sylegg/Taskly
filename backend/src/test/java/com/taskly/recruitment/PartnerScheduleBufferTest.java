@@ -342,6 +342,14 @@ public class PartnerScheduleBufferTest {
         assertEquals("PARTNER_NOT_ACTIVE", ex.getCode());
     }
 
+    @Test
+    void activePartnerGetsSpecificReasonWhenWorkAreaIsMissing() {
+        db.update("UPDATE partner_applications SET areas_configured=false WHERE user_id=?", partnerUser.getId());
+        var error = assertThrows(DomainException.class, () -> activationService.feed(partnerUser.getId()));
+        assertEquals("PARTNER_NOT_ACTIVE", error.getCode());
+        assertTrue(error.getMessage().contains("thiết lập khu vực"));
+    }
+
     // Scenario 16: Admin assign partner with conflict and override
     @Test
     @WithMockUser(roles = "ADMIN")

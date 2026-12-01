@@ -133,7 +133,35 @@ public class RecruitmentActivationService {
  }
  @Transactional public RecruitmentDtos.Application activate(UUID user,Activation w){var a=recruitment.current(user);if(a.version()!=w.version())throw RecruitmentService.conflict();if(!a.status().equals("APPROVED")||!ready(a)||!a.eligibility().get("final_approved")||!review.agreementsReady(user)||!review.identityReady(user)||!review.trainingReady(user))throw RecruitmentService.invalid("Chưa được duyệt chính thức để kích hoạt.");if(a.areaIds().isEmpty()||a.serviceIds().isEmpty()||!w.endsAt().isAfter(w.startsAt())||!w.endsAt().isAfter(Instant.now())||Duration.between(w.startsAt(),w.endsAt()).toDays()>30)throw RecruitmentService.invalid("Chọn kỹ năng, khu vực và lịch rảnh hợp lệ tối đa 30 ngày.");db.update("DELETE FROM partner_availability WHERE application_id=?",a.id());db.update("INSERT INTO partner_availability VALUES(?,?,?)",a.id(),Timestamp.from(w.startsAt()),Timestamp.from(w.endsAt()));var now=Timestamp.from(Instant.now());db.update("UPDATE partner_applications SET status='ACTIVE',skills_configured=true,areas_configured=true,availability_configured=true,activated_at=?,updated_at=?,version=version+1 WHERE id=?",now,now,a.id());recruitment.audit(user,a.id(),"PARTNER_ACTIVATED","APPROVED","ACTIVE","");return recruitment.current(user);}
  @Transactional public RecruitmentDtos.Application appeal(UUID user,Appeal w){var a=recruitment.current(user);if(!Set.of("REJECTED","SUSPENDED").contains(a.status()))throw RecruitmentService.invalid("Hồ sơ không ở trạng thái cần đề nghị xem xét lại.");if(db.queryForObject("SELECT COUNT(*) FROM partner_appeals WHERE application_id=? AND status='OPEN'",Integer.class,a.id())>0)throw RecruitmentService.invalid("Đã có đề nghị đang xử lý.");db.update("INSERT INTO partner_appeals VALUES(?,?,?,'OPEN',?)",UUID.randomUUID(),a.id(),w.reason(),Timestamp.from(Instant.now()));recruitment.audit(user,a.id(),"APPEAL_CREATED",a.status(),a.status(),"Đề nghị xem xét lại");return a;}
- private RecruitmentDtos.Application eligible(UUID user){var a=recruitment.current(user);if(!a.status().equals("ACTIVE")||!ready(a)||!review.identityReady(user)||!review.trainingReady(user)||!review.agreementsReady(user)||!List.of("final_approved","skills_configured","areas_configured").stream().allMatch(k->a.eligibility().get(k)))throw new DomainException("PARTNER_NOT_ACTIVE","Chỉ Tasker ACTIVE đủ điều kiện được xem và nhận việc.",HttpStatus.FORBIDDEN);return a;}
+ private RecruitmentDtos.Application eligible(UUID user) {
+  var application = recruitment.current(user);
+  if (!"ACTIVE".equals(application.status())) {
+   String message = switch (application.status()) {
+    case "APPROVED" -> "Mở chặng 4 để gửi ảnh chân dung và hợp đồng. Sau đó chờ Admin kích hoạt.";
+    case "FINAL_REVIEW", "DOCUMENTS_RECEIVED" -> "Hồ sơ đang chờ Admin duyệt chính thức và kích hoạt.";
+    case "SUSPENDED" -> "Quyền nhận việc đang bị tạm ngưng. Vui lòng liên hệ hỗ trợ.";
+    default -> "Hoàn tất các chặng trong hồ sơ ứng tuyển để được kích hoạt nhận việc.";
+   };
+   throw new DomainException("PARTNER_NOT_ACTIVE", message, HttpStatus.FORBIDDEN);
+  }
+
+  var flags = application.eligibility();
+  var missing = new ArrayList<String>();
+  if (!Boolean.TRUE.equals(flags.get("preliminary_approved"))) missing.add("duyệt sơ bộ");
+  if (!Boolean.TRUE.equals(flags.get("final_approved"))) missing.add("duyệt chính thức");
+  if (!Boolean.TRUE.equals(flags.get("uniform_resolved"))) missing.add("thủ tục đồng phục");
+  if (!Boolean.TRUE.equals(flags.get("appointment_checked_in"))) missing.add("check-in văn phòng");
+  if (!Boolean.TRUE.equals(flags.get("documents_valid")) || application.documentsReceivedAt() == null) missing.add("tiếp nhận giấy tờ");
+  if (!review.identityReady(user)) missing.add("phê duyệt CCCD");
+  if (!review.trainingReady(user)) missing.add("bài thi đầu vào");
+  if (!Boolean.TRUE.equals(flags.get("agreements_current")) || !review.agreementsReady(user)) missing.add("ký cam kết hiện hành");
+  if (!Boolean.TRUE.equals(flags.get("skills_configured"))) missing.add("thiết lập dịch vụ");
+  if (!Boolean.TRUE.equals(flags.get("areas_configured"))) missing.add("thiết lập khu vực");
+  if (!missing.isEmpty()) {
+   throw new DomainException("PARTNER_NOT_ACTIVE", "Chưa thể nhận việc. Cần hoàn tất " + String.join(", ", missing) + ".", HttpStatus.FORBIDDEN);
+  }
+  return application;
+ }
  private Instant time(Object value){if(value instanceof OffsetDateTime d)return d.toInstant();if(value instanceof Timestamp t)return t.toInstant();if(value instanceof Instant i)return i;throw new IllegalStateException("Unexpected database time type");}
  @Transactional public List<Map<String,Object>> feed(UUID user){
   var a=eligible(user);
