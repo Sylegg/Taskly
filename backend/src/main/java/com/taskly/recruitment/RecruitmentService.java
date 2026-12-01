@@ -46,6 +46,13 @@ public class RecruitmentService {
   }
   return find(ids.getFirst(),false);
  }
+
+ // Existing applications can be displayed while a different request updates the account.
+ @Transactional public Application currentForRead(UUID user) {
+  account(user);
+  var ids=db.queryForList("SELECT id FROM partner_applications WHERE user_id=?",UUID.class,user);
+  return ids.isEmpty()?current(user):find(ids.getFirst(),false);
+ }
  public List<Area> areas() {
   return db.query("SELECT * FROM recruitment_areas ORDER BY city,name,id",(r,n)->new Area(r.getObject("id",UUID.class),r.getString("city"),r.getString("name"),r.getBoolean("recruiting"),r.getInt("capacity"),r.getLong("version"),
    db.queryForList("SELECT service_id FROM recruitment_area_services WHERE area_id=? ORDER BY service_id",UUID.class,r.getObject("id",UUID.class))));
@@ -54,7 +61,7 @@ public class RecruitmentService {
    @jakarta.validation.constraints.NotEmpty @jakarta.validation.constraints.Size(max=10) List<@jakarta.validation.constraints.NotNull UUID> areaIds) {}
  public record WorkAreas(long version,List<UUID> areaIds,List<Area> areas) {}
  @Transactional public WorkAreas workAreas(UUID user) {
-  var app=current(user);var available=new ArrayList<>(areas());
+  var app=currentForRead(user);var available=new ArrayList<>(areas());
   available.sort(Comparator.comparing(Area::city));
   return new WorkAreas(app.version(),app.areaIds(),available);
  }

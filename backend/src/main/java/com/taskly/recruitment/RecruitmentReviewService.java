@@ -32,7 +32,11 @@ public class RecruitmentReviewService {
   if(db.queryForObject("SELECT COUNT(*) FROM identity_verifications WHERE user_id=? AND status IN ('SUBMITTED','UNDER_REVIEW','APPROVED')",Integer.class,user)==0){var id=UUID.randomUUID();var now=Timestamp.from(Instant.now());db.update("INSERT INTO identity_verifications(id,user_id,status,legal_name,document_type,document_number_masked,consent_accepted_at,submitted_at,created_at,updated_at) VALUES(?,?,'SUBMITTED',?,'DEMO','KHÔNG CÓ GIẤY TỜ THẬT',?,?,?,?)",id,user,"Ứng viên mẫu DEMO",now,now,now,now);db.update("INSERT INTO verification_history(id,verification_id,to_status,actor_id,reason,created_at) VALUES(?,?,'SUBMITTED',?,'DEMO metadata only; no identity evidence',?)",UUID.randomUUID(),id,user,now);recruitment.audit(user,app.id(),"DEMO_IDENTITY_SUBMITTED",app.status(),app.status(),"DEMO: không có giấy tờ thật");}
   return submitProfile(user);
  }
- public List<Agreement> agreements(UUID user){return db.query("SELECT t.* FROM terms_versions t WHERE document_type LIKE 'PARTNER_%' AND active=true AND effective_at<=? ORDER BY document_type,effective_at DESC",(r,n)->new Agreement(r.getObject("id",UUID.class),r.getString("document_type"),r.getString("version"),r.getString("content_url"),r.getTimestamp("effective_at").toInstant(),db.queryForObject("SELECT COUNT(*) FROM user_consents WHERE user_id=? AND terms_version_id=?",Integer.class,user,r.getObject("id",UUID.class))>0),Timestamp.from(Instant.now()));}
+ public List<Agreement> agreements(UUID user){return db.query("""
+  SELECT t.*, EXISTS (SELECT 1 FROM user_consents c WHERE c.user_id=? AND c.terms_version_id=t.id) AS accepted
+  FROM terms_versions t WHERE document_type LIKE 'PARTNER_%' AND active=true AND effective_at<=?
+  ORDER BY document_type,effective_at DESC
+  """,(r,n)->new Agreement(r.getObject("id",UUID.class),r.getString("document_type"),r.getString("version"),r.getString("content_url"),r.getTimestamp("effective_at").toInstant(),r.getBoolean("accepted")),user,Timestamp.from(Instant.now()));}
  boolean agreementsReady(UUID user){var docs=agreements(user);return docs.stream().map(Agreement::documentType).collect(java.util.stream.Collectors.toSet()).containsAll(DOC_TYPES)&&docs.stream().allMatch(Agreement::accepted);}
  boolean identityReady(UUID user){entities.flush();return db.queryForObject("SELECT COUNT(*) FROM identity_verifications WHERE user_id=? AND status='APPROVED' AND (document_type<>'DEMO' OR ?)",Integer.class,user,Set.of("development","dev","local","test").contains(environment))>0;}
  boolean trainingReady(UUID user){

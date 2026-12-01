@@ -57,53 +57,24 @@ class _PartnerJobsState extends State<PartnerJobs> {
   }
 
   bool _fetching = false;
+  bool _fetchingSupport = false;
   Future<void> load({bool background = false}) async {
     if (!mounted || _fetching) return;
     _fetching = true;
     if (!background) {
       setState(() {
-        loading = true;
+        loading = jobs.isEmpty;
         error = null;
       });
     }
     try {
-      final results = await Future.wait([
-        widget.session.request('/partner/jobs'),
-        widget.session
-            .request('/task-activity?partner=true')
-            .catchError((_) => myActivities),
-        widget.session
-            .request('/partner/work-areas')
-            .catchError((_) => {'areaIds': [], 'areas': []}),
-        widget.session.request('/partner/my-schedule').catchError((_) => []),
-        widget.session.request('/partner/wallet').catchError((_) => null),
-      ]);
+      final request = widget.session.request('/partner/jobs');
+      unawaited(_loadSupportingData());
+      final result = await request;
       if (mounted) {
         setState(() {
-          final workAreas = (results[2] is Map)
-              ? (results[2] as Map)
-              : {'areaIds': [], 'areas': []};
-          final chosenIds = Set<String>.from(workAreas['areaIds'] ?? const []);
-          final chosen = ((workAreas['areas'] as List?) ?? const [])
-              .cast<Map>()
-              .where((a) => chosenIds.contains(a['id'].toString()));
-          openCities = chosen
-              .where((a) => a['recruiting'] == true)
-              .map((a) => a['city'].toString())
-              .toList();
-          closedCities = chosen
-              .where((a) => a['recruiting'] != true)
-              .map((a) => a['city'].toString())
-              .toList();
-          workAreasLoaded = true;
           error = null;
-          jobs = results[0] as List;
-          myActivities = (results[1] is List) ? (results[1] as List) : [];
-          mySchedule = (results[3] is List) ? (results[3] as List) : [];
-          final wallet = results[4];
-          if (wallet is Map && wallet['serviceIncome'] is num) {
-            serviceIncome = wallet['serviceIncome'] as num;
-          }
+          jobs = result as List;
           revision++;
         });
       }
@@ -112,6 +83,53 @@ class _PartnerJobsState extends State<PartnerJobs> {
     } finally {
       _fetching = false;
       if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Future<void> _loadSupportingData() async {
+    if (_fetchingSupport) return;
+    _fetchingSupport = true;
+    try {
+      final results = await Future.wait([
+        widget.session
+            .request('/task-activity?partner=true')
+            .catchError((_) => null),
+        widget.session.request('/partner/work-areas').catchError((_) => null),
+        widget.session.request('/partner/my-schedule').catchError((_) => null),
+        widget.session.request('/partner/wallet').catchError((_) => null),
+      ]);
+      if (mounted) {
+        setState(() {
+          final workAreas = results[1];
+          if (workAreas is Map &&
+              workAreas['areaIds'] is List &&
+              workAreas['areas'] is List) {
+            final chosenIds = (workAreas['areaIds'] as List)
+                .whereType<String>()
+                .toSet();
+            final chosen = (workAreas['areas'] as List).whereType<Map>().where(
+              (a) => chosenIds.contains(a['id'].toString()),
+            );
+            openCities = chosen
+                .where((a) => a['recruiting'] == true)
+                .map((a) => a['city'].toString())
+                .toList();
+            closedCities = chosen
+                .where((a) => a['recruiting'] != true)
+                .map((a) => a['city'].toString())
+                .toList();
+            workAreasLoaded = true;
+          }
+          if (results[0] is List) myActivities = results[0] as List;
+          if (results[2] is List) mySchedule = results[2] as List;
+          final wallet = results[3];
+          if (wallet is Map && wallet['serviceIncome'] is num) {
+            serviceIncome = wallet['serviceIncome'] as num;
+          }
+        });
+      }
+    } finally {
+      _fetchingSupport = false;
     }
   }
 
@@ -944,6 +962,10 @@ class _PartnerJobsState extends State<PartnerJobs> {
                       ),
                       key: const ValueKey('partner-jobs-error'),
                     ),
+                  ),
+                  TextButton(
+                    onPressed: _fetching ? null : () => load(),
+                    child: const Text('Thử lại'),
                   ),
                 ],
               ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,47 @@ import 'package:taskly_mobile/auth/api.dart';
 import 'package:taskly_mobile/features/partner/partner_jobs.dart';
 
 void main() {
+  testWidgets('Jobs can retry and render while the schedule is still loading', (
+    tester,
+  ) async {
+    final schedule = Completer<http.Response>();
+    var jobsRequests = 0;
+    final session =
+        Session(
+            api: Api(
+              base: 'http://localhost/api/v1',
+              client: MockClient((request) async {
+                final path = request.url.path;
+                if (path.endsWith('/partner/jobs') && ++jobsRequests == 1) {
+                  throw http.ClientException('Connection lost');
+                }
+                if (path.endsWith('/partner/my-schedule'))
+                  return schedule.future;
+                return http.Response('{"success":true,"data":[]}', 200);
+              }),
+            ),
+          )
+          ..access = 'fixture'
+          ..expires = DateTime.now().add(const Duration(hours: 1));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: PartnerJobs(session: session)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('partner-jobs-error')), findsOneWidget);
+    await tester.tap(find.text('Thử lại'));
+    await tester.pumpAndSettle();
+    expect(jobsRequests, 2);
+    expect(find.byKey(const ValueKey('partner-jobs-error')), findsNothing);
+    expect(find.text('Chưa có công việc phù hợp'), findsOneWidget);
+    schedule.complete(http.Response('{"success":true,"data":[]}', 200));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    session.dispose();
+  });
+
   testWidgets('Partner job card renders beautifully without raw timestamps or unformatted currency', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
