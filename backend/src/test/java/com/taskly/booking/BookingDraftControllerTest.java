@@ -3,6 +3,8 @@ package com.taskly.booking;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 import com.taskly.catalogue.entity.CatalogueService;
 import com.taskly.catalogue.entity.ServiceCategory;
 import com.taskly.catalogue.repository.CatalogueServiceRepository;
@@ -12,6 +14,7 @@ import com.taskly.user.entity.UserAccount;
 import com.taskly.user.repository.UserAccountRepository;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -26,12 +29,137 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.ObjectMapper;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
+import vn.payos.model.v2.paymentRequests.CreatePaymentLinkResponse;
+import vn.payos.model.v2.paymentRequests.PaymentLink;
+import vn.payos.model.v2.paymentRequests.PaymentLinkStatus;
+import vn.payos.model.v2.paymentRequests.Transaction;
+import vn.payos.model.webhooks.WebhookData;
 
 @SpringBootTest @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class BookingDraftControllerTest {
     @Autowired BookingCheckout checkout;
+    @Autowired PayosBookingService bank;
+    @MockitoBean PayosGateway payos;
+
+    @Test void vietQrRequiresAnOwnedQuoteAndVerifiedTransfersBeforePublishing() throws Exception {
+        UUID owner=account(),other=account();
+        var customer=jwt().jwt(j->j.subject(owner.toString())).authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER"));
+        var stranger=jwt().jwt(j->j.subject(other.toString())).authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER"));
+        UUID quote=bankQuote(owner,customer);
+        when(payos.create(anyLong(),eq(100000L),any())).thenAnswer(call -> created(call.getArgument(0),100000L));
+        var response=mvc.perform(post("/api/v1/users/me/bank-payments").with(customer).contentType(MediaType.APPLICATION_JSON)
+            .content(new ObjectMapper().writeValueAsString(Map.of("quoteId",quote,"balanceAmount",0,"amount",1))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.requested_amount").value(100000))
+            .andExpect(jsonPath("$.data.status").value("PENDING")).andExpect(jsonPath("$.data.qr_image").isNotEmpty())
+            .andReturn().getResponse().getContentAsString();
+        var data=new ObjectMapper().readTree(response).get("data");
+        var task=UUID.fromString(data.get("task_id").asText());
+        long code=data.get("order_code").asLong();
+        assertEquals("DRAFT",db.queryForObject("SELECT status FROM tasks WHERE id=?",String.class,task));
+        mvc.perform(get("/api/v1/users/me/bank-payments/"+task).with(stranger)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/task-activity/"+task).with(customer)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/admin/tasks/"+task+"/bank-payment").with(customer)).andExpect(status().isForbidden());
+
+        when(payos.verify(anyMap())).thenReturn(webhook(123, "sample", 100000L));
+        mvc.perform(post("/api/v1/webhooks/payos").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk());
+        verify(payos,never()).lookup(123L);
+        when(payos.lookup(code)).thenReturn(link(code,PaymentLinkStatus.UNDERPAID,40000L,transfer("first",40000L)));
+        when(payos.verify(anyMap())).thenReturn(webhook(code,"wrong",100000L));
+        bank.webhook(Map.of());
+        assertEquals(0,bank.pending(owner).get("received_amount") instanceof Number n ? n.longValue() : -1);
+
+        when(payos.verify(anyMap())).thenReturn(webhook(code,"first",40000L));
+        bank.webhook(Map.of());
+        var partial=bank.pending(owner);
+        assertEquals("UNDERPAID",partial.get("status"));
+        assertEquals(60000L,partial.get("remaining_amount"));
+        assertNotNull(partial.get("qr_image"));
+        assertNotEquals(data.get("qr_image").asText(),partial.get("qr_image"));
+        assertEquals("DRAFT",partial.get("task_status"));
+
+        when(payos.lookup(code)).thenReturn(link(code,PaymentLinkStatus.PAID,110000L,transfer("first",40000L),transfer("second",70000L)));
+        var reconciled=bank.adminStatus(task,true);
+        assertEquals("PAID",reconciled.get("status"));
+        assertEquals("POSTED",reconciled.get("task_status"));
+        assertEquals(10000L,reconciled.get("wallet_credit"));
+        assertEquals(10000L,checkout.availableBalance(owner));
+        when(payos.verify(anyMap())).thenReturn(webhook(code,"second",70000L));
+        bank.webhook(Map.of());
+        bank.webhook(Map.of());
+        assertEquals(2,db.queryForObject("SELECT COUNT(*) FROM payos_booking_transactions WHERE task_id=?",Integer.class,task));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM customer_booking_notifications WHERE task_id=?",Integer.class,task));
+        mvc.perform(get("/api/v1/task-activity/"+task).with(customer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.payment.transactions.length()").value(2));
+    }
+
+    @ParameterizedTest @ValueSource(booleans={false,true})
+    void closingAPartialTransferReleasesHeldBalanceAndCreditsOnlyVerifiedFunds(boolean cancel) throws Exception {
+        UUID owner=account();
+        var customer=jwt().jwt(j->j.subject(owner.toString())).authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER"));
+        UUID quote=bankQuote(owner,customer);
+        db.update("INSERT INTO partner_wallet_transactions(id,user_id,type,amount,status,user_role,completed_at) VALUES(?,?,'DEPOSIT',20000,'COMPLETED','CUSTOMER',CURRENT_TIMESTAMP)",
+                UUID.randomUUID(),owner);
+        when(payos.create(anyLong(),eq(80000L),any())).thenAnswer(call -> created(call.getArgument(0),80000L));
+        var started=bank.start(owner,quote,20000);
+        var task=(UUID)started.get("task_id");
+        long code=((Number)started.get("order_code")).longValue();
+        assertEquals(0L,checkout.availableBalance(owner));
+        var partial=transfer("partial",30000L);
+        when(payos.lookup(code)).thenReturn(linkForAmount(code,PaymentLinkStatus.UNDERPAID,80000L,30000L,partial));
+        var closed=cancel ? PaymentLinkStatus.CANCELLED : PaymentLinkStatus.EXPIRED;
+        if (cancel) {
+            when(payos.cancel(code)).thenReturn(linkForAmount(code,closed,80000L,30000L,partial));
+            assertEquals(closed.name(),bank.cancel(owner,task).get("status"));
+        } else {
+            when(payos.lookup(code)).thenReturn(linkForAmount(code,closed,80000L,30000L,partial));
+            assertEquals(closed.name(),bank.adminStatus(task,true).get("status"));
+        }
+        assertEquals("DRAFT",db.queryForObject("SELECT status FROM tasks WHERE id=?",String.class,task));
+        assertEquals(50000L,checkout.availableBalance(owner));
+        assertTrue(bank.pending(owner).isEmpty());
+    }
+
+    private UUID bankQuote(UUID owner, org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor customer) throws Exception {
+        var svc=service("clean");
+        var payload=scheduledDraft(owner,svc.getId(),"clean",completeDetails(categorySchemas.require("clean",1,"clean")));
+        db.update("UPDATE addresses SET recipient_name='Test',recipient_phone='0909000000',building_type='Nhà riêng',building_description='Tầng 1' WHERE user_id=?",owner);
+        db.update("INSERT INTO service_pricing_rules(service_id,mode,base_amount,unit_amount,platform_fee_amount,quote_ttl_minutes,enabled,updated_by) VALUES(?,'FIXED',100000,0,0,15,true,?)",svc.getId(),owner);
+        var body=mvc.perform(post("/api/v1/users/me/booking-quotes").with(customer).contentType(MediaType.APPLICATION_JSON)
+                .content(payload)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return UUID.fromString(new ObjectMapper().readTree(body).get("data").get("id").asText());
+    }
+
+    private static WebhookData webhook(long code,String ref,long amount) {
+        return WebhookData.builder().orderCode(code).paymentLinkId("integration-link").code("00").currency("VND")
+                .reference(ref).amount(amount).description("TLTEST").accountNumber("0000000000")
+                .transactionDateTime(Instant.now().toString()).desc("success").build();
+    }
+
+    private static Transaction transfer(String ref,long amount) {
+        return Transaction.builder().reference(ref).amount(amount).transactionDateTime(Instant.now().toString())
+                .accountNumber("0000000000").description("TLTEST").build();
+    }
+
+    private static CreatePaymentLinkResponse created(long code,long amount) {
+        return CreatePaymentLinkResponse.builder()
+                .orderCode(code).amount(amount).currency("VND").paymentLinkId("integration-link")
+                .bin("970422").accountNumber("0000000000").accountName("TEST").description("TLTEST")
+                .status(PaymentLinkStatus.PENDING).checkoutUrl("https://example.test/checkout")
+                .qrCode("00020154061000005802VN6304BE36").build();
+    }
+    private static PaymentLink link(long code,PaymentLinkStatus status,long received,Transaction... transfers) {
+        return linkForAmount(code,status,100000L,received,transfers);
+    }
+
+    private static PaymentLink linkForAmount(long code,PaymentLinkStatus status,long expected,long received,Transaction... transfers) {
+        return PaymentLink.builder().id("integration-link").orderCode(code).amount(expected).status(status)
+                .amountPaid(received).amountRemaining(Math.max(0L,expected-received)).transactions(List.of(transfers))
+                .createdAt(Instant.now().toString()).build();
+    }
     @ParameterizedTest @ValueSource(strings={"BANK","CASH"})
     void checkoutPostsOnceAndCancelRefundsOnlyPaidOrders(String method) throws Exception {
         UUID owner=account(),other=account();var svc=service("clean");
@@ -42,9 +170,9 @@ class BookingDraftControllerTest {
         String quoteResponse=mvc.perform(post("/api/v1/users/me/booking-quotes").with(customer).contentType(MediaType.APPLICATION_JSON).content(payload)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         UUID quoteId=UUID.fromString(new ObjectMapper().readTree(quoteResponse).get("data").get("id").asText());
         db.update("INSERT INTO customer_pending_bookings(id,customer_id,payload) VALUES(?,?,?)","booking-existing",owner,payload);
-        var created=checkout.checkout(owner,quoteId,method);UUID task=(UUID)created.get("id");
+        UUID task = paidOrCash(owner,quoteId,method);
         org.junit.jupiter.api.Assertions.assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM customer_pending_bookings WHERE customer_id=?",Integer.class,owner));
-        org.junit.jupiter.api.Assertions.assertEquals(task,checkout.checkout(owner,quoteId,method).get("id"));
+        org.junit.jupiter.api.Assertions.assertEquals(task,paidOrCash(owner,quoteId,method));
         org.junit.jupiter.api.Assertions.assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM tasks WHERE customer_id=?",Integer.class,owner));
         org.junit.jupiter.api.Assertions.assertThrows(com.taskly.common.exception.DomainException.class,()->checkout.checkout(other,quoteId,method));
         org.junit.jupiter.api.Assertions.assertThrows(com.taskly.common.exception.DomainException.class,()->checkout.cancel(other,task));
@@ -65,11 +193,11 @@ class BookingDraftControllerTest {
         db.update("INSERT INTO service_pricing_rules(service_id,mode,base_amount,unit_amount,platform_fee_amount,quote_ttl_minutes,enabled,updated_by) VALUES(?,'FIXED',100000,0,0,15,true,?)",svc.getId(),owner);
         var customer=jwt().jwt(j->j.subject(owner.toString())).authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER"));
         java.util.function.Supplier<UUID> quote=()->{try {var body=mvc.perform(post("/api/v1/users/me/booking-quotes").with(customer).contentType(MediaType.APPLICATION_JSON).content(payload)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();return UUID.fromString(new ObjectMapper().readTree(body).get("data").get("id").asText());}catch(Exception e){throw new RuntimeException(e);}};
-        UUID bank=(UUID)checkout.checkout(owner,quote.get(),"BANK").get("id");
+        UUID bank=paidOrCash(owner,quote.get(),"BANK");
         db.update("UPDATE task_booking_payments SET match_deadline=? WHERE task_id=?",java.sql.Timestamp.from(Instant.now().minusSeconds(1)),bank);
         checkout.expireUnmatched();checkout.expireUnmatched();
         org.junit.jupiter.api.Assertions.assertEquals(100000L,db.queryForObject("SELECT amount FROM customer_refund_credits WHERE task_id=?",Long.class,bank));
-        UUID assigned=(UUID)checkout.checkout(owner,quote.get(),"BANK").get("id");
+        UUID assigned=paidOrCash(owner,quote.get(),"BANK");
         db.update("UPDATE tasks SET tasker_id=?,status='ACCEPTED' WHERE id=?",partner,assigned);
         db.update("UPDATE task_booking_payments SET match_deadline=? WHERE task_id=?",java.sql.Timestamp.from(Instant.now().minusSeconds(1)),assigned);
         checkout.expireUnmatched();
@@ -82,6 +210,14 @@ class BookingDraftControllerTest {
         org.junit.jupiter.api.Assertions.assertEquals("PAID",db.queryForObject("SELECT status FROM tasks WHERE id=?",String.class,cash));
         org.junit.jupiter.api.Assertions.assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM customer_refund_credits WHERE task_id=?",Integer.class,cash));
     }
+    private UUID paidOrCash(UUID owner, UUID quote, String method) {
+        if ("CASH".equals(method)) return (UUID)checkout.checkout(owner,quote,method).get("id");
+        var pending=checkout.prepareBank(owner,quote,0);
+        var id=(UUID)pending.get("id");
+        if ("DRAFT".equals(pending.get("status"))) checkout.postPaidBank(id,owner);
+        return id;
+    }
+
     @Autowired CategoryBookingSchemas categorySchemas;
     @org.junit.jupiter.api.BeforeEach void openBookingArea() {
         db.update("INSERT INTO recruitment_areas(id,city,name,recruiting,capacity,version,updated_at) VALUES(?,?,?,true,100,0,CURRENT_TIMESTAMP)",UUID.randomUUID(),"Hồ Chí Minh","Hồ Chí Minh");

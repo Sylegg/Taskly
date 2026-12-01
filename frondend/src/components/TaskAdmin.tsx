@@ -93,6 +93,7 @@ type Task = {
   early_start_request?: EarlyStartRequest;
   total: number | null;
   pending_booking?: boolean;
+  bank_payment_status?: string | null;
   currency: string;
   created_at: string;
   updated_at: string;
@@ -277,6 +278,91 @@ const formatMoney = (amountVal: number | null | undefined, currency = 'VND'): st
     return `${amountVal} ₫`;
   }
 };
+
+type BankPayment = {
+  order_code: number;
+  status: string;
+  requested_amount: number;
+  received_amount: number;
+  remaining_amount: number;
+  wallet_credit: number;
+  reconciled_at?: string;
+  transactions: { reference: string; amount: number; transferred_at: string }[];
+};
+
+const bankPaymentLabels: Record<string, string> = {
+  CREATING: 'Đang tạo mã', PENDING: 'Chờ chuyển khoản', PROCESSING: 'Đang xác nhận',
+  UNDERPAID: 'Đã nhận một phần', PAID: 'Đã thanh toán', CANCELLED: 'Đã hủy',
+  EXPIRED: 'Hết hạn', FAILED: 'Thất bại',
+};
+
+function taskStatusLabel(task: Task) {
+  return task.status === 'DRAFT' && task.bank_payment_status
+    ? bankPaymentLabels[task.bank_payment_status] || task.bank_payment_status
+    : STATUS_LABELS[task.status] || task.status;
+}
+
+function TaskBankPayment({ taskId, onReconciled }: { taskId: string; onReconciled: () => void }) {
+  const [payment, setPayment] = useState<BankPayment>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const path = `/api/admin/tasks/${taskId}/bank-payment`;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(path, { signal: controller.signal, cache: 'no-store' })
+      .then(async response => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Không tải được giao dịch.');
+        setPayment(result.data);
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setError(error.message);
+      });
+    return () => controller.abort();
+  }, [path]);
+
+  async function reconcile() {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch(path, { method: 'POST' });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Không đối soát được giao dịch.');
+      setPayment(result.data);
+      onReconciled();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Không đối soát được giao dịch.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="task-quote-table">
+    <div className="task-quote-row">
+      <strong>Chuyển khoản VietQR</strong>
+      <button type="button" className="task-order-code" disabled={busy || !payment}
+        onClick={() => void reconcile()}>{busy ? 'Đang đối soát…' : 'Đối soát payOS'}</button>
+    </div>
+    {error && <p role="alert">{error}</p>}
+    {payment && <>
+      <div className="task-quote-row"><span>Mã thanh toán {payment.order_code}</span>
+        <strong>{bankPaymentLabels[payment.status] || payment.status}</strong></div>
+      <div className="task-quote-row"><span>Phải chuyển</span><strong>{formatMoney(payment.requested_amount)}</strong></div>
+      <div className="task-quote-row"><span>Đã nhận</span><strong>{formatMoney(payment.received_amount)}</strong></div>
+      <div className="task-quote-row"><span>Còn thiếu</span><strong>{formatMoney(payment.remaining_amount)}</strong></div>
+      {payment.wallet_credit > 0 && <div className="task-quote-row"><span>Đã trả vào số dư khách</span>
+        <strong>{formatMoney(payment.wallet_credit)}</strong></div>}
+      {payment.reconciled_at && <p>Đối soát lần cuối {formatDate(payment.reconciled_at)}</p>}
+      <strong>Lịch sử giao dịch</strong>
+      {payment.transactions.length === 0 && <p>Chưa nhận được giao dịch.</p>}
+      {payment.transactions.map(transfer => <div className="task-quote-row" key={transfer.reference}>
+        <span><b>{transfer.reference}</b><br />{formatDate(transfer.transferred_at)}</span>
+        <strong>{formatMoney(transfer.amount)}</strong>
+      </div>)}
+    </>}
+  </div>;
+}
 
 export default function TaskAdmin({ query }: { query: string }) {
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -1041,7 +1127,7 @@ export default function TaskAdmin({ query }: { query: string }) {
                       <td>
                         <span className={`task-status-pill ${tone}`}>
                           <span className="task-status-dot" />
-                          {STATUS_LABELS[task.status] || task.status}
+                          {taskStatusLabel(task)}
                         </span>
                       </td>
 
@@ -1155,7 +1241,7 @@ export default function TaskAdmin({ query }: { query: string }) {
                   {/* Trạng thái */}
                   <span className={`task-status-pill ${getStatusTone(selected.status)}`}>
                     <span className="task-status-dot" />
-                    {STATUS_LABELS[selected.status] || selected.status}
+                    {taskStatusLabel(selected)}
                   </span>
                 </div>
               </div>
@@ -1317,7 +1403,7 @@ export default function TaskAdmin({ query }: { query: string }) {
                 </div>
 
                 {/* Thanh điều phối và quản trị lịch trình */}
-                {!selected.pending_booking && (
+                {!selected.pending_booking && !(selected.bank_payment_status && selected.status === 'DRAFT') && (
                   <div className="task-ops-bar">
                     <button type="button" className="task-ops-btn secondary"
                       style={{ color: '#dc2626' }} onClick={() => void handleCancel()}
@@ -1662,6 +1748,8 @@ export default function TaskAdmin({ query }: { query: string }) {
                 )}
               </div>
 
+              {selected.bank_payment_status && <TaskBankPayment key={selected.id} taskId={selected.id}
+                onReconciled={() => void load(undefined, true)} />}
               {!selected.pending_booking && <TaskChatHistory key={selected.id} taskId={selected.id} />}
 
               {/* SECTION 5: LỊCH SỬ THAY ĐỔI TRẠNG THÁI */}

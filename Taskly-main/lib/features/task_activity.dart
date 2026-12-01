@@ -2895,7 +2895,9 @@ class _TaskActivityDetailState extends State<TaskActivityDetail>
                             if (pStatus == 'REFUNDED') {
                               return 'Đã hoàn tiền vào số dư của bạn.';
                             }
-                            return 'Đã thanh toán ngân hàng giả lập.';
+                            return payment['received_amount'] != null
+                                ? 'Đã xác nhận chuyển khoản VietQR.'
+                                : 'Thanh toán ngân hàng theo dữ liệu cũ.';
                           }
 
                           return Container(
@@ -2977,6 +2979,22 @@ class _TaskActivityDetailState extends State<TaskActivityDetail>
                                   ],
                                 ),
 
+                                for (final transfer
+                                    in (payment['transactions'] as List? ?? [])
+                                        .whereType<Map>())
+                                  ListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(
+                                      'Giao dịch ${transfer['reference']}',
+                                    ),
+                                    subtitle: Text(
+                                      _formatDateTime(
+                                        transfer['transferred_at'],
+                                      ),
+                                    ),
+                                    trailing: Text('${transfer['amount']} đ'),
+                                  ),
                                 // Customer Cancellation Policy Box
                                 if (!widget.partner &&
                                     [

@@ -22,8 +22,9 @@ class CustomerWithdrawalIntegrationTest {
   db=new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1","sa",""));
   db.execute("CREATE TABLE users(id UUID PRIMARY KEY)");
   db.execute("CREATE TABLE customer_refund_credits(customer_id UUID, amount BIGINT)");
-  db.execute("CREATE TABLE tasks(id UUID PRIMARY KEY,customer_id UUID)");
+  db.execute("CREATE TABLE tasks(id UUID PRIMARY KEY,customer_id UUID,status VARCHAR(24))");
   db.execute("CREATE TABLE task_booking_payments(task_id UUID,balance_amount BIGINT)");
+  db.execute("CREATE TABLE payos_booking_payments(task_id UUID PRIMARY KEY,status VARCHAR(24),wallet_credit BIGINT)");
   db.execute("CREATE TABLE partner_wallets(user_id UUID PRIMARY KEY,balance BIGINT)");
   db.execute("CREATE TABLE partner_wallet_transactions(id UUID PRIMARY KEY,user_id UUID,type VARCHAR(20),user_role VARCHAR(20),amount BIGINT,status VARCHAR(20))");
   db.execute("CREATE TABLE customer_refund_withdrawals(id UUID PRIMARY KEY,customer_id UUID,amount BIGINT,bank_name VARCHAR(100),account_name VARCHAR(150),account_number VARCHAR(34),status VARCHAR(20) DEFAULT 'PENDING',created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");

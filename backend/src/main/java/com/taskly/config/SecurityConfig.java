@@ -54,6 +54,7 @@ public class SecurityConfig {
                                 "/api/v1/verifications/**",
                                 "/api/v1/partner/**",
                                 "/api/v1/community/**",
+                                "/api/v1/webhooks/payos",
                                 "/api/v1/admin/**"))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .oauth2ResourceServer(resource -> resource
@@ -69,6 +70,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/payos").permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/api/v1/system/info",
                                 "/api/v1/public/**",

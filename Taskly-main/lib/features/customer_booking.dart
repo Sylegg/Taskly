@@ -7,6 +7,7 @@ import '../app/customer_controller.dart';
 import '../auth/api.dart' show ApiFailure;
 import '../data/api_customer_repository.dart';
 import 'customer_view.dart' show CustomerAddressDialog;
+import 'bank_payment_page.dart';
 import '../core/theme.dart';
 import '../domain/booking_draft.dart';
 import '../domain/models.dart';
@@ -30,6 +31,7 @@ class _CustomerBookingState extends State<CustomerBooking> {
   bool loading = true, saving = false;
   String? error;
   CustomerQuote? quote;
+  bool hasPendingBankPayment = false;
   bool _hasQuoted = false;
   Timer? quoteTimer;
   Timer? scheduleTimer;
@@ -385,6 +387,20 @@ class _CustomerBookingState extends State<CustomerBooking> {
       final loadedSchemas = await repository.bookingSchemas();
       if (!mounted) return;
       schemas = loadedSchemas;
+      if (repository is ApiCustomerRepository) {
+        unawaited(
+          (repository as ApiCustomerRepository).session
+              .request('/users/me/bank-payments/pending')
+              .then((payment) {
+                if (mounted && payment is Map) {
+                  setState(
+                    () => hasPendingBankPayment = payment['task_id'] != null,
+                  );
+                }
+              })
+              .catchError((_) {}),
+        );
+      }
       final resumeBooking =
           c.route.extra == 'resume-booking' ||
           (c.route.extra?.startsWith('resume-booking:') ?? false);
@@ -1058,6 +1074,22 @@ class _CustomerBookingState extends State<CustomerBooking> {
     if (saving || selectedQuote == null || repo is! ApiCustomerRepository) {
       return;
     }
+    setState(() => saving = true);
+    try {
+      final pending = await repo.session.request(
+        '/users/me/bank-payments/pending',
+      );
+      if (!mounted) return;
+      if (pending is Map && pending['task_id'] != null) {
+        await openBankPayment(repo, pending);
+        return;
+      }
+    } catch (failure) {
+      if (mounted) setState(() => error = failure.toString());
+      return;
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
     if (!selectedQuote.expiresAt.isAfter(DateTime.now())) {
       setState(() {
         quote = null;
@@ -1122,9 +1154,9 @@ class _CustomerBookingState extends State<CustomerBooking> {
                       'Còn phải trả: ${total - (useBalance ? balanceToUse : 0)} đ',
                     ),
                     RadioListTile<String>(
-                      title: const Text('Ngân hàng (giả lập)'),
+                      title: const Text('Chuyển khoản ngân hàng (VietQR)'),
                       subtitle: const Text(
-                        'Bấm nút để giả lập thanh toán thành công.',
+                        'Quét mã VietQR. Đơn được đăng khi đã nhận đủ tiền.',
                       ),
                       value: 'BANK',
                       groupValue: selected,
@@ -1140,7 +1172,7 @@ class _CustomerBookingState extends State<CustomerBooking> {
                         onPressed: () => Navigator.pop(ctx, selected),
                         child: Text(
                           selected == 'BANK'
-                              ? 'Thanh toán giả lập và đăng đơn'
+                              ? 'Tạo mã VietQR'
                               : 'Xác nhận và tìm Partner',
                         ),
                       ),
@@ -1153,13 +1185,23 @@ class _CustomerBookingState extends State<CustomerBooking> {
         },
       );
       if (method == null || !mounted || quote != selectedQuote) return;
+      final selectedBalance = useBalance ? balanceToUse : 0;
+      if (method == 'BANK' && selectedBalance < total) {
+        final payment = await repo.session.request(
+          '/users/me/bank-payments',
+          method: 'POST',
+          body: {'quoteId': selectedQuote.id, 'balanceAmount': selectedBalance},
+        );
+        if (mounted) await openBankPayment(repo, payment as Map);
+        return;
+      }
       await repo.session.request(
         '/users/me/booking-checkout',
         method: 'POST',
         body: {
           'quoteId': selectedQuote.id,
-          'method': method,
-          'balanceAmount': useBalance ? balanceToUse : 0,
+          'method': 'CASH',
+          'balanceAmount': selectedBalance,
         },
       );
       if (!mounted) return;
@@ -1175,6 +1217,48 @@ class _CustomerBookingState extends State<CustomerBooking> {
           error = e.toString();
         });
       }
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<void> openBankPayment(ApiCustomerRepository repo, Map payment) async {
+    setState(() => hasPendingBankPayment = true);
+    final status = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => BankPaymentPage(
+          session: repo.session,
+          initial: Map<String, dynamic>.from(payment),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (status != null) setState(() => hasPendingBankPayment = false);
+    if (status == 'PAID') {
+      c.root(PageId.tasks);
+      unawaited(c.refresh().catchError((_) {}));
+    } else if (status != null) {
+      setState(() => quote = null);
+    }
+  }
+
+  Future<void> resumeBankPayment() async {
+    final repo = c.repository;
+    if (saving || repo is! ApiCustomerRepository) return;
+    setState(() => saving = true);
+    try {
+      final pending = await repo.session.request(
+        '/users/me/bank-payments/pending',
+      );
+      if (!mounted) return;
+      if (pending is Map && pending['task_id'] != null) {
+        await openBankPayment(repo, pending);
+      } else {
+        setState(() => hasPendingBankPayment = false);
+        unawaited(c.refresh().catchError((_) {}));
+      }
+    } catch (failure) {
+      if (mounted) setState(() => error = failure.toString());
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -3441,6 +3525,12 @@ class _CustomerBookingState extends State<CustomerBooking> {
               : () => step > 0 ? setState(() => step--) : c.back(),
         ),
         actions: [
+          if (hasPendingBankPayment)
+            IconButton(
+              tooltip: 'Tiếp tục thanh toán VietQR',
+              icon: const Icon(Icons.qr_code),
+              onPressed: saving ? null : resumeBankPayment,
+            ),
           IconButton(
             tooltip: 'Trang dịch vụ',
             icon: const Icon(Icons.home_outlined),

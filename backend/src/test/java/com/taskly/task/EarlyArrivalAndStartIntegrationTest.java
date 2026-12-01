@@ -655,7 +655,7 @@ public class EarlyArrivalAndStartIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"CASH,0", "BANK,0", "CASH,40000", "CASH,150000"})
+    @CsvSource({"CASH,0", "CASH,40000", "CASH,150000"})
     void customerCheckoutThroughPartnerCompletionAndReceipt(String paymentMethod, int balanceAmount) throws Exception {
         UUID customerId = customerUser.getId();
         UUID partnerId = partnerUser.getId();

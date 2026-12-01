@@ -58,6 +58,7 @@ public class AdminTaskController {
               t.approved_start_at, t.expected_end_at, t.accepted_at, t.checked_in_at, t.actual_started_at,
               t.early_start_request_id, %1$s AS platform_fee, (t.budget_amount - %1$s) AS partner_net_amount,
               payment.method AS booking_payment_method, payment.status AS booking_payment_status,
+              bank.status AS bank_payment_status,
               payment.draft_payload AS booking_draft_payload, quote.line_items AS booking_line_items,
               early.id AS early_id, early.requested_start_at AS early_requested_start_at,
               early.proposed_end_at AS early_proposed_end_at, early.reason AS early_reason,
@@ -68,6 +69,7 @@ public class AdminTaskController {
             LEFT JOIN user_profiles p ON p.user_id=t.tasker_id
             LEFT JOIN service_pricing_rules r ON r.service_id=t.service_id
             LEFT JOIN task_booking_payments payment ON payment.task_id=t.id
+            LEFT JOIN payos_booking_payments bank ON bank.task_id=t.id
             LEFT JOIN customer_price_quotes quote ON quote.id=payment.quote_id
             LEFT JOIN early_start_requests early ON early.id=(
               SELECT matching.id FROM early_start_requests matching
@@ -85,7 +87,8 @@ public class AdminTaskController {
                 task.put("booking_details", draft.details());
                 task.put("description", draft.description());
                 task.put("payment_method", paymentMethod);
-                task.put("payment_status", paymentStatus);
+                task.put("payment_status", "DRAFT".equals(task.get("status")) && task.get("bank_payment_status") != null
+                    ? task.get("bank_payment_status") : paymentStatus);
                 task.put("selected_services", json.readValue(lineItems.toString(), Object.class));
             }
 

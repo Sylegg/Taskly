@@ -23,9 +23,10 @@ class BookingCancellationTest {
   when(db.queryForObject(contains("customer_refund_credits"),eq(Long.class),eq(owner))).thenReturn(150000L);
   when(db.queryForObject(contains("customer_refund_withdrawals"),eq(Long.class),eq(owner))).thenReturn(20000L);
   when(db.queryForObject(contains("SUM(p.balance_amount)"),eq(Long.class),eq(owner))).thenReturn(50000L);
+  when(db.queryForObject(contains("SUM(b.wallet_credit)"),eq(Long.class),eq(owner))).thenReturn(5000L);
   when(db.queryForObject(contains("status='COMPLETED'"),eq(Long.class),eq(owner))).thenReturn(100000L);
   var checkout=new BookingCheckout(db,Clock.systemUTC(),mock(tools.jackson.databind.ObjectMapper.class),mock(CustomerPricingController.class));
-  assertEquals(180000L,checkout.availableBalance(owner));
+  assertEquals(185000L,checkout.availableBalance(owner));
  }
  @Test void cancellationReturnsOnlyBalancePaidOnPartialCashOrder() {
   var db=mock(JdbcTemplate.class);var owner=UUID.randomUUID();var id=UUID.randomUUID();

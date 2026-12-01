@@ -33,6 +33,8 @@ dependencies {
     implementation 'org.flywaydb:flyway-database-postgresql'
     implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.0.2'
     implementation 'io.minio:minio:9.0.3'
+    implementation 'vn.payos:payos-java:2.0.2'
+    implementation 'com.google.zxing:core:3.5.4'
 
     runtimeOnly 'org.postgresql:postgresql'
 
