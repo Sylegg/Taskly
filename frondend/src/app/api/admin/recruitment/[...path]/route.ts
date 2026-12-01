@@ -47,7 +47,7 @@ async function proxy(request: NextRequest, context: Context) {
    const target=route==='kyc'?'/admin/verifications':'/admin/verifications/'+route.slice(4);
    return NextResponse.json({data:await callBackend(target,request.method,request.method==='GET'?undefined:await request.json(),session.access)});
   }
-  if (!/^(applications(?:\/[0-9a-f-]{36}(?:\/(?:preliminary-decision|final-decision|dossier|checkin|final-documents))?)?|(?:areas|questions|lessons|agreements|uniforms|office-slots|document-checklist|benefits)(?:\/[0-9a-f-]{36})?|uniform-orders(?:\/[0-9a-f-]{36}\/(?:confirm-office-payment|adjust))?|appointments(?:\/[0-9a-f-]{36}\/(?:checkin|receive-documents))?|appeals(?:\/[0-9a-f-]{36}\/resolve)?|message-templates(?:\/[0-9a-f-]{36})?|outbox(?:\/[0-9a-f-]{36}\/retry)?|exam-config|audit|summary|applications-page|sla-calendar)$/.test(route)) throw new ApiError('Không tìm thấy API tuyển dụng.',404);
+  if (!/^(applications(?:\/[0-9a-f-]{36}(?:\/(?:preliminary-decision|final-decision|dossier|checkin|final-documents|confirm-document-receipt))?)?|(?:areas|questions|lessons|agreements|uniforms|office-slots|document-checklist|benefits)(?:\/[0-9a-f-]{36})?|uniform-orders(?:\/[0-9a-f-]{36}\/(?:confirm-office-payment|adjust))?|appointments(?:\/[0-9a-f-]{36}\/(?:checkin|receive-documents))?|appeals(?:\/[0-9a-f-]{36}\/resolve)?|message-templates(?:\/[0-9a-f-]{36})?|outbox(?:\/[0-9a-f-]{36}\/retry)?|exam-config|audit|summary|applications-page|sla-calendar)$/.test(route)) throw new ApiError('Không tìm thấy API tuyển dụng.',404);
   if (request.method !== 'GET') requireSameOrigin(request);
   const session = await adminSession(true);
   const body = ['GET','DELETE'].includes(request.method) ? undefined : await request.json();

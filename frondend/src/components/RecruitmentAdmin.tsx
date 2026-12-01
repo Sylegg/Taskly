@@ -1111,7 +1111,13 @@ export default function RecruitmentAdmin({
             </button>
           </div>
 
-          {dossier && <RecruitmentDossier dossier={dossier} finalImages={finalImages} canReadIdentity={can('KYC_REVIEW')} onIdentityChanged={async () => {
+          {dossier && <RecruitmentDossier key={dossier.application.id} dossier={dossier} finalImages={finalImages}
+            canReadIdentity={can('KYC_REVIEW')} confirmingDocuments={busy}
+            onConfirmDocumentReceipt={can('RECRUITMENT_RECEPTION') ? version => officeAction(
+              'applications/' + dossier.application.id + '/confirm-document-receipt',
+              { version, originalsReturned: true },
+            ) : undefined}
+            onIdentityChanged={async () => {
             const detail: Dossier = await api('applications/' + review.id + '/dossier');
             setDossier(detail);
             setReview(detail.application);

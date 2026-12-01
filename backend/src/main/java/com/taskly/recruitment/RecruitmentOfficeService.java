@@ -12,6 +12,29 @@ public class RecruitmentOfficeService {
  public record SlotWrite(@NotBlank @Size(max=160) String name,@NotBlank @Size(max=500) String address,@NotNull Instant startsAt,@Min(1) @Max(1000) int capacity,boolean active,@PositiveOrZero long version) {}
  public record AppointmentWrite(@NotNull UUID slotId,@NotBlank @Size(max=100) String requestId) {}
  public record Checkin(@NotBlank String code) {}
+ public record DocumentConfirmation(@PositiveOrZero long version, @AssertTrue boolean originalsReturned) {}
+
+ @Transactional
+ public RecruitmentDtos.Application confirmActiveDocumentReceipt(UUID actor, UUID applicationId, DocumentConfirmation request) {
+  var application = recruitment.current(recruitment.detail(applicationId).userId());
+  if (!"ACTIVE".equals(application.status()) || !Boolean.TRUE.equals(application.eligibility().get("final_approved"))
+      || !Boolean.TRUE.equals(application.eligibility().get("appointment_checked_in"))) {
+   throw RecruitmentService.invalid("Chỉ bổ sung xác nhận cho hồ sơ đã kích hoạt và đã check-in.");
+  }
+  if (!request.originalsReturned()) throw RecruitmentService.invalid("Cần xác nhận đã đối chiếu và trả lại giấy tờ gốc.");
+  if (Boolean.TRUE.equals(application.eligibility().get("documents_valid")) && application.documentsReceivedAt() != null) {
+   return application;
+  }
+  if (application.version() != request.version()) throw RecruitmentService.conflict();
+  db.update("""
+      UPDATE partner_applications SET documents_valid=true,
+        documents_received_at=COALESCE(documents_received_at,CURRENT_TIMESTAMP),
+        updated_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=?
+      """, applicationId);
+  recruitment.audit(actor, applicationId, "ACTIVE_DOCUMENT_RECEIPT_CONFIRMED", "ACTIVE", "ACTIVE",
+      "Admin xác nhận đã tiếp nhận đủ giấy tờ, đối chiếu và trả lại bản chính.");
+  return recruitment.detail(applicationId);
+ }
  public List<Map<String,Object>> offices(){return db.queryForList("SELECT DISTINCT name,address FROM partner_office_slots WHERE active=true ORDER BY name,address");}
  @Transactional public Map<String,Object> confirmVisit(UUID user){var app=recruitment.current(user);if(!Boolean.TRUE.equals(app.eligibility().get("preliminary_approved"))||!Boolean.TRUE.equals(app.eligibility().get("uniform_ordered")))throw RecruitmentService.invalid("Hoàn tất thủ tục chọn đồng phục trước khi xác nhận đến văn phòng.");if(db.queryForObject("SELECT COUNT(*) FROM recruitment_audit WHERE application_id=? AND action='OFFICE_VISIT_CONFIRMED'",Integer.class,app.id())==0)recruitment.audit(user,app.id(),"OFFICE_VISIT_CONFIRMED",app.status(),app.status(),"Partner đã xem địa chỉ và xác nhận sẽ đến văn phòng.");return Map.of("confirmed",true);}
  @Transactional public Map<String,Object> confirmCheckin(UUID actor,UUID applicationId){

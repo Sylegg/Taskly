@@ -31,6 +31,7 @@ export type DossierApplication = {
   editable: boolean;
   reviewReady: boolean;
   activatedAt?: string;
+  documentsReceivedAt?: string | null;
   eligibility: Record<string, boolean>;
   requiredChanges: string[];
 };
@@ -120,13 +121,19 @@ export default function RecruitmentDossier({
   finalImages,
   canReadIdentity,
   onIdentityChanged,
+  onConfirmDocumentReceipt,
+  confirmingDocuments,
 }: {
   dossier: Dossier;
   finalImages?: Record<string, string> | null;
   canReadIdentity: boolean;
   onIdentityChanged: () => Promise<void>;
+  onConfirmDocumentReceipt?: (version: number) => Promise<void>;
+  confirmingDocuments?: boolean;
 }) {
   const app = dossier.application;
+  const documentsConfirmed = app.eligibility.documents_valid === true && Boolean(app.documentsReceivedAt);
+  const [originalsReturned, setOriginalsReturned] = useState(false);
   const [activeTab, setActiveTab] = useState<'identity' | 'academy' | 'office'>('identity');
   const [preview, setPreview] = useState<string>('');
   const [previewTitle, setPreviewTitle] = useState<string>('');
@@ -202,7 +209,9 @@ export default function RecruitmentDossier({
     <div className="dossier-review-layout">
       {/* 1. TOP PIPELINE & ELIGIBILITY STATUS */}
       <aside className="dossier-checks-column" aria-label="Điều kiện đạt chuẩn đối tác">
-      <PartnerChecks values={app.eligibility} reason={app.eligibility.preliminary_approved && !['ACTION_REQUIRED', 'REJECTED', 'ESCALATED', 'SUSPENDED'].includes(app.status) ? undefined : app.reason} />
+      <PartnerChecks values={{ ...app.eligibility, documents_valid: documentsConfirmed,
+        areas_configured: app.eligibility.areas_configured && dossier.areas.length > 0 }}
+        reason={app.eligibility.preliminary_approved && !['ACTION_REQUIRED', 'REJECTED', 'ESCALATED', 'SUSPENDED'].includes(app.status) ? undefined : app.reason} />
       </aside>
       <div className="dossier-modern-container">
 
@@ -579,9 +588,26 @@ export default function RecruitmentDossier({
                 </div>
               </div>
 
+              {app.status === 'ACTIVE' && app.eligibility.final_approved && app.eligibility.appointment_checked_in
+                && !documentsConfirmed && onConfirmDocumentReceipt && (
+                  <div className="notice">
+                    <label>
+                      <input type="checkbox" checked={originalsReturned} disabled={confirmingDocuments}
+                        onChange={event => setOriginalsReturned(event.target.checked)} />
+                      {' '}Đã tiếp nhận đủ hồ sơ, đối chiếu và trả lại giấy tờ gốc.
+                    </label>
+                    <div>
+                      <button className="btn btn-primary" type="button" disabled={!originalsReturned || confirmingDocuments}
+                        onClick={() => void onConfirmDocumentReceipt(app.version)}>Xác nhận tiếp nhận giấy tờ</button>
+                    </div>
+                  </div>
+                )}
+              {documentsConfirmed && dossier.receipts.length === 0 && (
+                <p className="dossier-empty">Đã xác nhận tiếp nhận lúc {formatVal(app.documentsReceivedAt ?? null, 'date')}.</p>
+              )}
               {finalImages?.contract && <div style={{ marginBottom: 16 }}><p>Hợp đồng đã ký do Partner gửi</p><img src={finalImages.contract} alt="Hợp đồng đã ký" style={{ width: '100%', maxWidth: 360, height: 240, objectFit: 'contain', cursor: 'zoom-in' }} onClick={() => { setPreview(finalImages.contract); setPreviewTitle('Hợp đồng đã ký'); }} /></div>}
-              {dossier.receipts.length === 0 && !finalImages?.contract ? (
-                <p className="dossier-empty">Chưa có biên nhận hồ sơ bản chính.</p>
+              {dossier.receipts.length === 0 ? (
+                !documentsConfirmed && <p className="dossier-empty">Chưa có biên nhận hồ sơ bản chính.</p>
               ) : (
                 <>
                   <table className="dossier-table">

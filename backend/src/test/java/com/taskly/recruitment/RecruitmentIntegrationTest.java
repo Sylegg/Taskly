@@ -552,6 +552,23 @@ class RecruitmentIntegrationTest {
   uniforms.confirmOffice(admin.getId(),id);uniforms.confirmOffice(admin.getId(),id);
   org.junit.jupiter.api.Assertions.assertTrue(db.queryForObject("SELECT uniform_resolved FROM partner_applications WHERE id=?",Boolean.class,a));
  }
+ @Test void receptionCanConfirmMissingDocumentsWithoutReopeningAnActiveApplication() throws Exception {
+  var applicant=user(true);var admin=user(true);var application=recruitment.current(applicant.getId());
+  db.update("UPDATE partner_applications SET status='ACTIVE',final_approved=true,appointment_checked_in=true,documents_valid=true,documents_received_at=NULL WHERE id=?",application.id());
+  String route="/api/v1/admin/recruitment/applications/"+application.id()+"/confirm-document-receipt";
+  var request=new RecruitmentOfficeService.DocumentConfirmation(application.version(),true);
+  var body=post(route).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request));
+  mvc.perform(body.with(jwt().jwt(token->token.subject(admin.getId().toString())).authorities(()->"RECRUITMENT_VIEW")))
+    .andExpect(status().isForbidden());
+  call(admin.getId(),"POST",route,request,"RECRUITMENT_RECEPTION");
+  var confirmed=recruitment.detail(application.id());
+  org.junit.jupiter.api.Assertions.assertEquals("ACTIVE",confirmed.status());
+  org.junit.jupiter.api.Assertions.assertTrue(confirmed.eligibility().get("final_approved"));
+  org.junit.jupiter.api.Assertions.assertNotNull(confirmed.documentsReceivedAt());
+  call(admin.getId(),"POST",route,request,"RECRUITMENT_RECEPTION");
+  org.junit.jupiter.api.Assertions.assertEquals(1,db.queryForObject(
+    "SELECT COUNT(*) FROM recruitment_audit WHERE application_id=? AND action='ACTIVE_DOCUMENT_RECEIPT_CONFIRMED'",Integer.class,application.id()));
+ }
  @Test void receptionFinalReviewActivationAndSuspensionRespectPrerequisites() throws Exception {
   var u=user(true);var other=user(true);var admin=user(true);var a=UUID.fromString(json.readTree(call(u.getId(),"GET","/api/v1/partner/onboarding",null)).get("data").get("id").asText());
   var b=UUID.fromString(json.readTree(call(other.getId(),"GET","/api/v1/partner/onboarding",null)).get("data").get("id").asText());
@@ -578,7 +595,7 @@ class RecruitmentIntegrationTest {
   // An APPROVED applicant with missing skills/areas cannot activate.
   org.junit.jupiter.api.Assertions.assertThrows(com.taskly.common.exception.DomainException.class,()->activation.activate(u.getId(),new RecruitmentActivationService.Activation(version+1,Instant.now(),Instant.now().plusSeconds(3600))));
   org.junit.jupiter.api.Assertions.assertNotNull(activation.sla(u.getId()).get("expectedUntil"));
-  db.update("UPDATE partner_applications SET status='ACTIVE',skills_configured=true,areas_configured=true,availability_configured=true WHERE id=?",a);
+  db.update("UPDATE partner_applications SET status='ACTIVE',final_approved=true,skills_configured=true,areas_configured=true,availability_configured=true WHERE id=?",a);
   activation.feed(u.getId());
   activation.finalDecision(admin.getId(),a,new RecruitmentReviewService.Decision(version+1,"suspend","SUSPEND","Tạm ngưng thử nghiệm",List.of()));
   org.junit.jupiter.api.Assertions.assertThrows(com.taskly.common.exception.DomainException.class,()->activation.accept(u.getId(),UUID.randomUUID()));

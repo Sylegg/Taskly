@@ -13,6 +13,12 @@ public class RecruitmentOfficeController {
  @GetMapping("/partner/offices") public ApiResponse<List<Map<String,Object>>> offices(){return ApiResponse.success(service.offices());}
  @PostMapping("/partner/office-visit-confirmation") public ApiResponse<Map<String,Object>> confirmVisit(@AuthenticationPrincipal Jwt jwt){return ApiResponse.success(service.confirmVisit(user(jwt)));}
  @PostMapping("/admin/recruitment/applications/{id}/checkin") @PreAuthorize("hasAuthority('RECRUITMENT_RECEPTION')") public ApiResponse<Map<String,Object>> confirmCheckin(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id){return ApiResponse.success(service.confirmCheckin(user(jwt),id));}
+ @PostMapping("/admin/recruitment/applications/{id}/confirm-document-receipt")
+ @PreAuthorize("hasAuthority('RECRUITMENT_RECEPTION')")
+ public ApiResponse<RecruitmentDtos.Application> confirmDocumentReceipt(
+   @AuthenticationPrincipal Jwt jwt, @PathVariable UUID id, @Valid @RequestBody DocumentConfirmation request) {
+  return ApiResponse.success(service.confirmActiveDocumentReceipt(user(jwt), id, request));
+ }
  @GetMapping("/partner/appointment-slots") public ApiResponse<List<Map<String,Object>>> slots(){return ApiResponse.success(service.slots());}
  @GetMapping("/partner/appointments") public ApiResponse<List<Map<String,Object>>> appointments(@AuthenticationPrincipal Jwt jwt){return ApiResponse.success(service.appointments(user(jwt)));}
  @PostMapping("/partner/appointments") public ApiResponse<Map<String,Object>> book(@AuthenticationPrincipal Jwt jwt,@Valid @RequestBody AppointmentWrite w){return ApiResponse.success(service.book(user(jwt),w));}
