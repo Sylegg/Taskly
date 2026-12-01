@@ -2120,13 +2120,8 @@ class _TaskActivityDetailState extends State<TaskActivityDetail>
                               const SizedBox(height: 8),
                             ],
 
-                            // Hành động 1: Tôi đã đến (Check-in)
-                            if (task['status'] == 'TASKER_ON_THE_WAY' ||
-                                ([
-                                      'ACCEPTED',
-                                      'ARRIVED',
-                                    ].contains(task['status']) &&
-                                    canCheckIn)) ...[
+                            // Chỉ hiện check-in sau khi đơn đã chuyển sang đang di chuyển.
+                            if (task['status'] == 'TASKER_ON_THE_WAY') ...[
                               FilledButton.icon(
                                 style: FilledButton.styleFrom(
                                   backgroundColor: canCheckIn

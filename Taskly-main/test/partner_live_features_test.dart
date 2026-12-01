@@ -32,7 +32,7 @@ void main() {
                   } else if (request.url.path.endsWith('/start-eligibility')) {
                     data = {
                       'canTravel': status == 'ACCEPTED',
-                      'canCheckIn': status == 'TASKER_ON_THE_WAY',
+                      'canCheckIn': true,
                       'taskStatus': status,
                     };
                   } else if (request.url.path.endsWith('/live-sync')) {
@@ -73,9 +73,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('Bắt đầu di chuyển'), findsOneWidget);
+      expect(find.text('Đến nơi'), findsNothing);
       await tester.tap(find.text('Bắt đầu di chuyển'));
       await tester.pumpAndSettle();
       expect(writes, 1);
+      expect(find.text('Bắt đầu di chuyển'), findsNothing);
       expect(find.text('Đến nơi'), findsOneWidget);
       expect(find.byTooltip('Chat với khách hàng'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
