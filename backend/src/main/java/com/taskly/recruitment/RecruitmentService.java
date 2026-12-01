@@ -26,8 +26,12 @@ public class RecruitmentService {
  private void account(UUID user) {
   var rows=db.queryForList("SELECT status,email_verified_at FROM users WHERE id=?",user);
   if(rows.isEmpty()) throw new DomainException("USER_NOT_FOUND","Vui lòng đăng nhập lại.",HttpStatus.UNAUTHORIZED);
-  if(!"ACTIVE".equals(rows.getFirst().get("status")) || rows.getFirst().get("email_verified_at")==null)
-   throw new DomainException("ACCOUNT_NOT_VERIFIED","Tài khoản cần xác minh email và đang hoạt động.",HttpStatus.FORBIDDEN);
+  var account=rows.getFirst();
+  var status=account.get("status");
+  if("PENDING_VERIFICATION".equals(status) || ("ACTIVE".equals(status) && account.get("email_verified_at")==null))
+   throw new DomainException("EMAIL_VERIFICATION_REQUIRED","Vui lòng xác minh email để tiếp tục.",HttpStatus.FORBIDDEN);
+  if(!"ACTIVE".equals(status))
+   throw new DomainException("ACCOUNT_UNAVAILABLE","Tài khoản hiện không thể sử dụng. Vui lòng liên hệ hỗ trợ.",HttpStatus.FORBIDDEN);
  }
  @Transactional public Application current(UUID user) {
   account(user);

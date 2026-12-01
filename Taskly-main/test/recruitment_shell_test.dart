@@ -8,6 +8,70 @@ import 'package:taskly_mobile/auth/api.dart';
 import 'package:taskly_mobile/features/partner/recruitment_shell.dart';
 
 void main() {
+  testWidgets('email verification sends OTP and reloads the Partner profile', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const email = 'partner@example.test';
+    var sent = false;
+    var verified = false;
+    final session = Session(
+      api: Api(
+        base: 'https://test.example/api/v1',
+        client: MockClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/auth/resend-otp')) {
+            expect(jsonDecode(request.body), {'email': email});
+            sent = true;
+          }
+          if (path.endsWith('/auth/verify-otp')) {
+            expect(sent, isTrue);
+            expect(jsonDecode(request.body), {'email': email, 'code': '123456'});
+            verified = true;
+          }
+          if (path.endsWith('/partner/onboarding') && !verified) {
+            return http.Response(jsonEncode({
+              'success': false,
+              'error': {'code': 'EMAIL_VERIFICATION_REQUIRED', 'message': 'Cần xác minh email'},
+            }), 403, headers: {'content-type': 'application/json; charset=utf-8'});
+          }
+          final data = switch (path) {
+            '/api/v1/partner/onboarding' => {
+              'id': 'test', 'status': 'REGISTERED', 'areaIds': [], 'serviceIds': [],
+            },
+            '/api/v1/public/services' => {'services': []},
+            _ => [],
+          };
+          return http.Response(jsonEncode({'success': true, 'data': data}), 200);
+        }),
+      ),
+    )
+      ..user = {'email': email, 'status': 'ACTIVE'}
+      ..access = 'test-token'
+      ..expires = DateTime.now().add(const Duration(hours: 1));
+    addTearDown(session.dispose);
+    await tester.pumpWidget(MaterialApp(home: RecruitmentShell(session: session)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Xác minh email'));
+    await tester.pumpAndSettle();
+    final resend = find.text('Gửi mã xác minh');
+    await tester.ensureVisible(resend);
+    await tester.tap(resend);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '123456');
+    await tester.pumpAndSettle();
+    final submit = find.text('Xác minh');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(verified, isTrue);
+    expect(find.text('Đăng ký trở thành Tasker'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final scenario in [(320.0, 0), (375.0, 0), (430.0, 0), (375.0, 1)]) {
     final (width, failAt) = scenario;
     testWidgets(

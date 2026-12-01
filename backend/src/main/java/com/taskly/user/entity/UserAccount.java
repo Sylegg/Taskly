@@ -99,6 +99,12 @@ public class UserAccount {
     public String getPhone() { return phone; }
     public String getPasswordHash() { return passwordHash; }
     public UserStatus getStatus() { return status; }
+    public boolean hasVerifiedEmail() { return emailVerifiedAt != null; }
+
+    public boolean needsEmailVerification() {
+        return status == UserStatus.PENDING_VERIFICATION
+                || (status == UserStatus.ACTIVE && !hasVerifiedEmail());
+    }
     public UserMode getActiveMode() { return activeMode; }
     public Instant getLockedUntil() { return lockedUntil; }
     public boolean hasUsedPartnerApp() { return usedPartner; }

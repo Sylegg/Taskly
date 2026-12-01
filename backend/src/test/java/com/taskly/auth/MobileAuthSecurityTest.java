@@ -33,6 +33,33 @@ class MobileAuthSecurityTest {
     @MockitoBean OtpService otp;
     @MockitoBean OtpMailSender mail;
     private final ObjectMapper json = new ObjectMapper();
+    @Autowired org.springframework.jdbc.core.JdbcTemplate db;
+
+    @Test
+    void activeAccountWithUnverifiedEmailCanReceiveAndVerifyOtp() throws Exception {
+        String email = UUID.randomUUID() + "@example.test";
+        var user = new UserAccount(email, null, passwords.encode("Test-password-2026"),
+                roles.findByKey("CUSTOMER").orElseThrow(), Instant.now());
+        user.verifyEmail(Instant.now());
+        users.saveAndFlush(user);
+        profiles.save(new UserProfile(user, "Email verification test", Instant.now()));
+        db.update("UPDATE users SET email_verified_at=NULL WHERE id=?", user.getId());
+        var login = json.writeValueAsString(java.util.Map.of("email", email, "password", "Test-password-2026"));
+        mvc.perform(post("/api/v1/auth/mobile/login").contentType(MediaType.APPLICATION_JSON).content(login))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.error.code").value("EMAIL_VERIFICATION_REQUIRED"));
+
+        org.mockito.Mockito.when(otp.create("register", email)).thenReturn("123456");
+        mvc.perform(post("/api/v1/auth/resend-otp").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(java.util.Map.of("email", email))))
+                .andExpect(status().isOk());
+        org.mockito.Mockito.verify(mail).sendVerification(email, "123456");
+        mvc.perform(post("/api/v1/auth/verify-otp").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(java.util.Map.of("email", email, "code", "123456"))))
+                .andExpect(status().isOk());
+        org.mockito.Mockito.verify(otp).verify("register", email, "123456");
+        mvc.perform(post("/api/v1/auth/mobile/login").contentType(MediaType.APPLICATION_JSON).content(login))
+                .andExpect(status().isOk());
+    }
 
     @Test
     void sharedAccountTracksBothAppsWithoutGrantingTaskerPermissions() throws Exception {

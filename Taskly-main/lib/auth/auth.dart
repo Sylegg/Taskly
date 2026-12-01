@@ -11,10 +11,12 @@ enum AuthStep { login, register, verify, forgot, reset, verified, resetDone }
 class AuthPage extends StatefulWidget {
   final Session session;
   final AuthStep initialStep;
+  final String? signedInEmail;
   const AuthPage({
     super.key,
     required this.session,
     this.initialStep = AuthStep.login,
+    this.signedInEmail,
   });
   @override
   State<AuthPage> createState() => _AuthPageState();
@@ -38,6 +40,10 @@ class _AuthPageState extends State<AuthPage> {
   void initState() {
     super.initState();
     step = widget.initialStep;
+    if (widget.signedInEmail != null) {
+      email.text = widget.signedInEmail!;
+      notice = 'Chọn Gửi mã xác minh, sau đó kiểm tra hộp thư đến và mục Spam.';
+    }
     timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (sentAt != null && mounted) {
         setState(() {
@@ -155,6 +161,10 @@ class _AuthPageState extends State<AuthPage> {
             body: {'email': address, 'code': code.text},
           );
           if (!mounted) return;
+          if (widget.signedInEmail != null) {
+            Navigator.of(context).pop(true);
+            return;
+          }
           setState(() => step = AuthStep.verified);
           break;
         case AuthStep.forgot:
@@ -334,215 +344,225 @@ class _AuthPageState extends State<AuthPage> {
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: IntrinsicHeight(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 480),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
-                    child: Form(
-                      key: form,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            children: [
-                              const Icon(
-                                Icons.check_circle,
-                                color: brand,
-                                size: 30,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
+                  child: Form(
+                    key: form,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.check_circle,
+                              color: brand,
+                              size: 30,
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  partnerApp ? 'TaskLy Partner' : 'TaskLy',
+                                  style: const TextStyle(
+                                    fontSize: 25,
+                                    fontWeight: FontWeight.w800,
+                                    color: brandDark,
+                                  ),
+                                ),
                               ),
-                              const SizedBox(width: 8),
-                              Flexible(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    partnerApp ? 'TaskLy Partner' : 'TaskLy',
-                                    style: const TextStyle(
-                                      fontSize: 25,
-                                      fontWeight: FontWeight.w800,
-                                      color: brandDark,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 36),
+                        Center(
+                          child: Container(
+                            padding: const EdgeInsets.all(22),
+                            decoration: BoxDecoration(
+                              color: brandSoft,
+                              borderRadius: BorderRadius.circular(30),
+                            ),
+                            child: const Icon(
+                              Icons.mark_email_read_outlined,
+                              size: 56,
+                              color: brand,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                        const Text(
+                          'Xác minh email',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Nhập mã gồm 6 chữ số được gửi tới',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: Color(0xFF667085),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          masked,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: brandDark,
+                          ),
+                        ),
+                        const SizedBox(height: 28),
+                        if (requireVerificationEmail)
+                          field(
+                            'Email đã đăng ký',
+                            email,
+                            Icons.mail_outline,
+                            keyboard: TextInputType.emailAddress,
+                            validate: emailValidator,
+                          ),
+                        Container(
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: const Color(0xFFE2EEE6)),
+                          ),
+                          child: Column(
+                            children: [
+                              OtpField(
+                                controller: code,
+                                enabled: !busy,
+                                onChanged: () => setState(() {}),
+                              ),
+                              const SizedBox(height: 16),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const Icon(
+                                    Icons.schedule,
+                                    size: 16,
+                                    color: Color(0xFF667085),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      validity > 0
+                                          ? 'Mã có hiệu lực trong ${clock(validity)}'
+                                          : 'Dùng mã mới nhất trong email',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: Color(0xFF667085),
+                                      ),
                                     ),
                                   ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              TextButton(
+                                onPressed: cooldown > 0 || busy ? null : resend,
+                                child: Text(
+                                  cooldown > 0
+                                      ? 'Gửi lại mã sau ${clock(cooldown)}'
+                                      : widget.signedInEmail != null &&
+                                            sentAt == null
+                                      ? 'Gửi mã xác minh'
+                                      : 'Chưa nhận được mã? Gửi lại',
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 36),
-                          Center(
-                            child: Container(
-                              padding: const EdgeInsets.all(22),
-                              decoration: BoxDecoration(
-                                color: brandSoft,
-                                borderRadius: BorderRadius.circular(30),
-                              ),
-                              child: const Icon(
-                                Icons.mark_email_read_outlined,
-                                size: 56,
-                                color: brand,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 24),
-                          const Text(
-                            'Xác minh email',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 28,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF0F172A),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          const Text(
-                            'Nhập mã gồm 6 chữ số được gửi tới',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Color(0xFF667085),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            masked,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: brandDark,
-                            ),
-                          ),
-                          const SizedBox(height: 28),
-                          if (requireVerificationEmail)
-                            field(
-                              'Email đã đăng ký',
-                              email,
-                              Icons.mail_outline,
-                              keyboard: TextInputType.emailAddress,
-                              validate: emailValidator,
-                            ),
-                          Container(
-                            padding: const EdgeInsets.all(20),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(24),
-                              border: Border.all(
-                                color: const Color(0xFFE2EEE6),
+                        ),
+                        if (notice != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 14),
+                            child: Text(
+                              notice!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                height: 1.5,
+                                color: brandDark,
                               ),
                             ),
-                            child: Column(
-                              children: [
-                                OtpField(
-                                  controller: code,
-                                  enabled: !busy,
-                                  onChanged: () => setState(() {}),
-                                ),
-                                const SizedBox(height: 16),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    const Icon(
-                                      Icons.schedule,
-                                      size: 16,
-                                      color: Color(0xFF667085),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: Text(
-                                        validity > 0
-                                            ? 'Mã có hiệu lực trong ${clock(validity)}'
-                                            : 'Dùng mã mới nhất trong email',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: Color(0xFF667085),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                TextButton(
-                                  onPressed: cooldown > 0 || busy
-                                      ? null
-                                      : resend,
-                                  child: Text(
-                                    cooldown > 0
-                                        ? 'Gửi lại mã sau ${clock(cooldown)}'
-                                        : 'Chưa nhận được mã? Gửi lại',
-                                  ),
-                                ),
-                              ],
-                            ),
                           ),
-                          if (notice != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 14),
+                        if (error != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 14),
+                            child: Semantics(
+                              liveRegion: true,
                               child: Text(
-                                notice!,
+                                error!,
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
-                                  fontSize: 13,
-                                  height: 1.5,
-                                  color: brandDark,
+                                  color: Color(0xFFE5484D),
                                 ),
                               ),
                             ),
-                          if (error != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 14),
-                              child: Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  error!,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: Color(0xFFE5484D),
+                          ),
+                        const SizedBox(height: 24),
+                        FilledButton(
+                          onPressed: busy || code.text.length != 6
+                              ? null
+                              : submit,
+                          child: busy
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2,
                                   ),
+                                )
+                              : const Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text('Xác minh'),
+                                    SizedBox(width: 10),
+                                    Icon(Icons.arrow_forward, size: 19),
+                                  ],
                                 ),
-                              ),
-                            ),
-                          const SizedBox(height: 24),
-                          const Spacer(),
-                          FilledButton(
-                            onPressed: busy || code.text.length != 6
-                                ? null
-                                : submit,
-                            child: busy
-                                ? const SizedBox(
-                                    width: 22,
-                                    height: 22,
-                                    child: CircularProgressIndicator(
-                                      color: Colors.white,
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Text('Xác minh'),
-                                      SizedBox(width: 10),
-                                      Icon(Icons.arrow_forward, size: 19),
-                                    ],
-                                  ),
+                        ),
+                        const SizedBox(height: 4),
+                        TextButton(
+                          onPressed: busy
+                              ? null
+                              : () {
+                                  if (widget.signedInEmail == null) {
+                                    go(AuthStep.login);
+                                  } else {
+                                    Navigator.of(context).pop();
+                                  }
+                                },
+                          child: Text(
+                            widget.signedInEmail == null
+                                ? 'Quay lại đăng nhập'
+                                : 'Quay lại',
                           ),
-                          const SizedBox(height: 4),
-                          TextButton(
-                            onPressed: busy ? null : () => go(AuthStep.login),
-                            child: const Text('Quay lại đăng nhập'),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'VIỆC NHỎ TRONG TẦM TAY',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 10,
+                            letterSpacing: 2,
+                            color: Color(0xFF8BA49A),
                           ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'VIỆC NHỎ TRONG TẦM TAY',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 10,
-                              letterSpacing: 2,
-                              color: Color(0xFF8BA49A),
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),

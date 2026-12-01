@@ -85,8 +85,8 @@ public class AuthService {
         String email = normalizeEmail(request.email());
         UserAccount user = users.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new DomainException("OTP_INVALID", "Mã xác minh chưa đúng.", HttpStatus.UNPROCESSABLE_ENTITY));
-        if (user.getStatus() == UserStatus.ACTIVE) return;
-        if (user.getStatus() != UserStatus.PENDING_VERIFICATION) {
+        if (user.getStatus() == UserStatus.ACTIVE && user.hasVerifiedEmail()) return;
+        if (!user.needsEmailVerification()) {
             throw new DomainException("ACCOUNT_UNAVAILABLE", "Tài khoản không thể xác minh.", HttpStatus.FORBIDDEN);
         }
         otpService.verify("register", email, request.code());
@@ -97,7 +97,7 @@ public class AuthService {
     public void resendRegistrationOtp(AuthDtos.ResendOtpRequest request) {
         String email = normalizeEmail(request.email());
         users.findByEmailIgnoreCase(email)
-                .filter(user -> user.getStatus() == UserStatus.PENDING_VERIFICATION)
+                .filter(UserAccount::needsEmailVerification)
                 .ifPresent(user -> {
                     sendOtp("register", email);
                 });
@@ -154,7 +154,7 @@ public class AuthService {
         if (user.isLocked(now)) {
             throw new DomainException("LOGIN_COOLDOWN", "Đăng nhập tạm khóa. Vui lòng thử lại sau.", HttpStatus.TOO_MANY_REQUESTS);
         }
-        if (user.getStatus() == UserStatus.PENDING_VERIFICATION) {
+        if (user.needsEmailVerification()) {
             throw new DomainException("EMAIL_VERIFICATION_REQUIRED", "Vui lòng xác minh email trước khi đăng nhập.", HttpStatus.FORBIDDEN);
         }
         if (user.getStatus() != UserStatus.ACTIVE) {

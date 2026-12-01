@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../../auth/api.dart';
+import '../../auth/auth.dart';
 import '../../shared/vietnam_locations.dart';
 import 'recruitment_exam.dart';
 import 'recruitment_agreements.dart';
@@ -76,6 +77,23 @@ class _RecruitmentShellState extends State<RecruitmentShell>
   int tab = 0;
   String? shownDecision;
   bool decisionDialogOpen = false;
+  bool emailVerificationRequired = false;
+
+  Future<void> verifyEmail() async {
+    final email = widget.session.user?['email'] as String?;
+    if (email == null || email.trim().isEmpty) {
+      await widget.onLogout?.call();
+      return;
+    }
+    final verified = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => AuthPage(
+        session: widget.session,
+        initialStep: AuthStep.verify,
+        signedInEmail: email,
+      )),
+    );
+    if (verified == true && mounted) await load();
+  }
 
   String decisionMessage(Map<String, dynamic> app) {
     final status = app['status'];
@@ -175,14 +193,25 @@ class _RecruitmentShellState extends State<RecruitmentShell>
           services = (results[2]['services'] ?? []) as List;
           notifications = results[3] as List;
           error = null;
+          emailVerificationRequired = false;
         });
       }
       pollSeconds = 30;
       WidgetsBinding.instance.addPostFrameCallback((_) { unawaited(showDecisionNotice()); });
     } catch (e) {
       if (mounted) {
-        if (!background || application == null) {
-          setState(() => error = e.toString());
+        final requiresEmail = e is ApiFailure &&
+            (e.code == 'EMAIL_VERIFICATION_REQUIRED' ||
+                (e.code == 'ACCOUNT_NOT_VERIFIED' &&
+                    widget.session.user?['status'] == 'ACTIVE'));
+        if (!background || application == null || requiresEmail) {
+          setState(() {
+            emailVerificationRequired = requiresEmail;
+            if (requiresEmail) application = null;
+            error = requiresEmail
+                ? 'Xác minh email để tiếp tục vào TaskLy Partner.'
+                : e.toString();
+          });
         }
         pollSeconds = (pollSeconds * 2).clamp(30, 120);
       }
@@ -327,7 +356,10 @@ class _RecruitmentShellState extends State<RecruitmentShell>
                         ),
                       ),
                     ),
-                    TextButton(onPressed: load, child: const Text('Thử lại')),
+                    TextButton(
+                      onPressed: emailVerificationRequired ? verifyEmail : load,
+                      child: Text(emailVerificationRequired ? 'Xác minh email' : 'Thử lại'),
+                    ),
                   ],
                 ),
               ),
