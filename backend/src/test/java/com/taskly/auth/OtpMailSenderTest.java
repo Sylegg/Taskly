@@ -3,6 +3,7 @@ package com.taskly.auth;
 import com.taskly.common.exception.DomainException;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.internet.MimeMultipart;
 import java.io.ByteArrayInputStream;
 import java.time.Clock;
 import java.time.Instant;
@@ -11,7 +12,6 @@ import java.util.Base64;
 import java.util.Properties;
 import org.junit.jupiter.api.Test;
 import org.springframework.mail.MailSendException;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
@@ -30,22 +30,24 @@ class OtpMailSenderTest {
     private static final String SEND = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
 
     @Test
-    void verificationEmailContainsCodeRecipientAndExpiry() {
+    void verificationEmailContainsCodeRecipientAndExpiry() throws Exception {
         JavaMailSender mail = mock(JavaMailSender.class);
+        when(mail.createMimeMessage()).thenReturn(new MimeMessage(Session.getInstance(new Properties())));
         new OtpMailSender(mail, "sender@gmail.com", 5, "smtp", mock(GmailOtpTransport.class))
                 .sendVerification("customer@gmail.com", "012345");
-        ArgumentCaptor<SimpleMailMessage> message = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        ArgumentCaptor<MimeMessage> message = ArgumentCaptor.forClass(MimeMessage.class);
         verify(mail).send(message.capture());
-        assertEquals("sender@gmail.com", message.getValue().getFrom());
-        assertArrayEquals(new String[]{"customer@gmail.com"}, message.getValue().getTo());
-        assertTrue(message.getValue().getText().contains("012345"));
-        assertTrue(message.getValue().getText().contains("5 phút"));
+        assertEquals("sender@gmail.com", message.getValue().getFrom()[0].toString());
+        assertEquals("customer@gmail.com", message.getValue().getAllRecipients()[0].toString());
+        message.getValue().saveChanges();
+        assertAlternatives(message.getValue(), "hoàn tất xác minh tài khoản");
     }
 
     @Test
     void deliveryFailureReturnsUsefulErrorWithoutSmtpDetails() {
         JavaMailSender mail = mock(JavaMailSender.class);
-        doThrow(new MailSendException("private SMTP details")).when(mail).send(any(SimpleMailMessage.class));
+        when(mail.createMimeMessage()).thenReturn(new MimeMessage(Session.getInstance(new Properties())));
+        doThrow(new MailSendException("private SMTP details")).when(mail).send(any(MimeMessage.class));
         DomainException error = assertThrows(DomainException.class,
                 () -> new OtpMailSender(mail, "sender@gmail.com", 5, "smtp", mock(GmailOtpTransport.class))
                         .sendVerification("customer@gmail.com", "012345"));
@@ -118,11 +120,27 @@ class OtpMailSenderTest {
                         assertTrue(message.getFrom()[0].toString().contains("sender@gmail.com"));
                         assertEquals("customer@gmail.com", message.getAllRecipients()[0].toString());
                         assertEquals(subject, message.getSubject());
-                        assertTrue(message.getContent().toString().contains("012345"));
-                        assertTrue(message.getContent().toString().contains("5 phút"));
+                        assertAlternatives(message, subject.startsWith("Khôi phục")
+                                ? "đặt lại mật khẩu" : "hoàn tất xác minh tài khoản");
                     } catch (jakarta.mail.MessagingException invalid) {
                         throw new AssertionError("Cannot parse test MIME message", invalid);
                     }
                 }).andRespond(withSuccess("{\"id\":\"test-message\"}", MediaType.APPLICATION_JSON));
+    }
+
+    private void assertAlternatives(MimeMessage message, String instruction)
+            throws jakarta.mail.MessagingException, java.io.IOException {
+        assertTrue(message.isMimeType("multipart/alternative"));
+        var parts = (MimeMultipart) message.getContent();
+        assertEquals(2, parts.getCount());
+        assertTrue(parts.getBodyPart(0).isMimeType("text/plain"));
+        assertTrue(parts.getBodyPart(1).isMimeType("text/html"));
+        for (int index = 0; index < parts.getCount(); index++) {
+            String body = (String) parts.getBodyPart(index).getContent();
+            assertTrue(body.contains("012345"));
+            assertTrue(body.contains("5 phút"));
+            assertTrue(body.contains(instruction));
+            assertFalse(body.contains("{{"));
+        }
     }
 }

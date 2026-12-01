@@ -64,7 +64,7 @@ class GmailOtpTransport {
         return RestClient.builder().requestFactory(factory).build();
     }
 
-    void send(String from, String recipient, String subject, String text) {
+    void send(String from, String recipient, String subject, String text, String html) {
         if (clientId.isEmpty() || clientSecret.isEmpty() || refreshToken.isEmpty() || from.isBlank()
                 || from.equals("no-reply@taskly.local")) {
             LOG.warn("Gmail OTP configuration is incomplete");
@@ -76,7 +76,7 @@ class GmailOtpTransport {
             message.setFrom(new InternetAddress(from, true));
             message.setRecipient(Message.RecipientType.TO, new InternetAddress(recipient, true));
             message.setSubject(subject, "UTF-8");
-            message.setText(text, "UTF-8");
+            OtpMailSender.setContent(message, text, html);
             message.setSentDate(Date.from(clock.instant()));
             message.saveChanges();
             var buffer = new ByteArrayOutputStream();
