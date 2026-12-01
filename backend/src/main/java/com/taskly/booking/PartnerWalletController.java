@@ -12,6 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -38,6 +39,39 @@ public class PartnerWalletController {
   UUID owner=UUID.fromString(jwt.getSubject()); ensureWallet(owner);
   long serviceIncome = db.queryForObject("SELECT COALESCE(SUM(t.budget_amount-" + com.taskly.task.PartnerEarnings.FEE_SQL + "),0) FROM tasks t LEFT JOIN service_pricing_rules r ON r.service_id=t.service_id WHERE t.tasker_id=? AND t.status IN ('COMPLETED','PAID')", Long.class, owner);
   return ApiResponse.success(Map.of("balance",available(owner),"serviceIncome",serviceIncome,"config",new WalletFinanceSettings(db).read(),"transactions",db.queryForList("SELECT * FROM partner_wallet_transactions WHERE user_id=? AND user_role='PARTNER' ORDER BY created_at DESC",owner)));
+ }
+ @GetMapping("/partner/wallet/history")
+ @PreAuthorize("hasRole('TASKER')")
+ @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+ public ApiResponse<?> history(@AuthenticationPrincipal Jwt jwt) {
+  UUID owner = UUID.fromString(jwt.getSubject());
+  var settlements = db.queryForList("""
+   SELECT s.task_id, s.method, s.created_at, s.wallet_delta, t.service_name_snapshot AS service_name,
+     p.status AS payment_status, t.budget_amount AS order_amount, p.balance_amount,
+     CASE WHEN s.method='CASH' THEN t.budget_amount-p.balance_amount ELSE 0 END AS cash_amount,
+     CASE WHEN s.method='CASH' THEN p.balance_amount-s.wallet_delta ELSE t.budget_amount-s.wallet_delta END AS platform_fee,
+     CASE WHEN s.method='CASH' THEN t.budget_amount-p.balance_amount+s.wallet_delta ELSE s.wallet_delta END AS service_income
+   FROM partner_task_settlements s
+   JOIN tasks t ON t.id=s.task_id
+   JOIN task_booking_payments p ON p.task_id=s.task_id
+   WHERE s.partner_id=?
+   ORDER BY s.created_at DESC, s.task_id
+   """, owner);
+  var transactions = db.queryForList("""
+   SELECT w.id, w.type, w.status, w.amount, w.note, w.method, w.created_at
+   FROM partner_wallet_transactions w
+   WHERE w.user_id=? AND w.user_role='PARTNER'
+     AND NOT EXISTS (
+       SELECT 1 FROM partner_task_settlements s
+       WHERE s.partner_id=w.user_id AND w.updated_by IS NULL
+         AND CAST(s.task_id AS VARCHAR(36))=w.reference_code
+         AND w.note=CONCAT('Quyết toán đơn #',w.reference_code)
+         AND ((s.method='CASH' AND w.method='Phí đơn tiền mặt')
+           OR (s.method='BANK' AND w.method='Thu nhập dịch vụ'))
+     )
+   ORDER BY w.created_at DESC, w.id
+   """, owner);
+  return ApiResponse.success(Map.of("transactions", transactions, "settlements", settlements));
  }
  @PostMapping("/partner/wallet/{type}") @PreAuthorize("hasRole('TASKER')") @Transactional
  public ApiResponse<?> request(@AuthenticationPrincipal Jwt jwt,@PathVariable String type,@Valid @RequestBody Request body) {

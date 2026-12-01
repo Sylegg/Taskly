@@ -675,7 +675,7 @@ public class EarlyArrivalAndStartIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"CASH,0", "CASH,40000", "CASH,150000"})
+    @CsvSource({"CASH,0", "CASH,15000", "CASH,40000", "CASH,150000"})
     void customerCheckoutThroughPartnerCompletionAndReceipt(String paymentMethod, int balanceAmount) throws Exception {
         UUID customerId = customerUser.getId();
         UUID partnerId = partnerUser.getId();
@@ -765,8 +765,25 @@ public class EarlyArrivalAndStartIntegrationTest {
                 .andExpect(jsonPath("$.data.status").value("COMPLETED"));
             mvc.perform(post(activity + "/confirm-completion").with(customer)).andExpect(status().isOk());
         }
+        String walletHistory = "/api/v1/partner/wallet/history";
+        mvc.perform(get(walletHistory).with(partner)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.settlements.length()").value(1))
+            .andExpect(jsonPath("$.data.settlements[0].task_id").value(task))
+            .andExpect(jsonPath("$.data.settlements[0].order_amount").value(150000))
+            .andExpect(jsonPath("$.data.settlements[0].platform_fee").value(15000))
+            .andExpect(jsonPath("$.data.settlements[0].service_income").value(135000))
+            .andExpect(jsonPath("$.data.settlements[0].cash_amount").value(150000 - balanceAmount))
+            .andExpect(jsonPath("$.data.settlements[0].wallet_delta").value(balanceAmount - 15000))
+            .andExpect(jsonPath("$.data.settlements[0].payment_status").value(collectsCash ? "AWAITING_CASH" : "PAID"))
+            .andExpect(jsonPath("$.data.transactions[?(@.note == '%s')]", "Quyết toán đơn #" + task).isEmpty());
+        mvc.perform(get(walletHistory).with(anotherPartner)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.settlements").isEmpty());
+        mvc.perform(get(walletHistory).with(customer)).andExpect(status().isForbidden());
         mvc.perform(post(job + "/payment-received").with(partner)).andExpect(status().isOk());
         mvc.perform(post(job + "/payment-received").with(partner)).andExpect(status().isOk());
+        mvc.perform(get(walletHistory).with(partner)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.settlements.length()").value(1))
+            .andExpect(jsonPath("$.data.settlements[0].payment_status").value("PAID"));
         mvc.perform(get(activity).with(customer)).andExpect(status().isOk())
             .andExpect(jsonPath("$.data.task.status").value(collectsCash ? "PAID" : "COMPLETED"))
             .andExpect(jsonPath("$.data.task.customerConfirmedAt").isNotEmpty())

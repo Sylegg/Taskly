@@ -20,7 +20,6 @@ class PartnerBenefits extends StatefulWidget {
 
 class _PartnerBenefitsState extends State<PartnerBenefits> {
   int balance = 0;
-  List<Map<String, dynamic>> _walletHistory = [];
   Map<String, dynamic> _walletConfig = {};
   Timer? _walletTimer;
   bool _walletLoading = true;
@@ -36,9 +35,6 @@ class _PartnerBenefitsState extends State<PartnerBenefits> {
       setState(() {
         balance = (result['balance'] as num).toInt();
         _walletConfig = Map<String, dynamic>.from(result['config']);
-        _walletHistory = (result['transactions'] as List)
-            .map((item) => Map<String, dynamic>.from(item))
-            .toList();
         _walletError = null;
       });
     } catch (_) {
@@ -69,9 +65,119 @@ class _PartnerBenefitsState extends State<PartnerBenefits> {
     _ => status,
   };
 
+  Future<List<Map>> _fetchWalletHistory() async {
+    final result =
+        await widget.session.request('/partner/wallet/history') as Map;
+    final history = [
+      ...(result['transactions'] as List).cast<Map>(),
+      ...(result['settlements'] as List).cast<Map>(),
+    ];
+    return history..sort((a, b) {
+      final first = DateTime.tryParse(a['created_at'].toString());
+      final second = DateTime.tryParse(b['created_at'].toString());
+      if (first == null) return second == null ? 0 : 1;
+      return second == null ? -1 : second.compareTo(first);
+    });
+  }
+
+  String _historyDate(Object? value) {
+    final date = DateTime.tryParse(value.toString())?.toLocal();
+    if (date == null) return '';
+    final minute = date.minute.toString().padLeft(2, '0');
+    return '${date.day}/${date.month}/${date.year} ${date.hour}:$minute';
+  }
+
+  Widget _historyRow(Map entry) {
+    final date = _historyDate(entry['created_at']);
+    final taskId = entry['task_id'] as String?;
+    if (taskId != null) {
+      final orderCode = taskId.split('-').first.toUpperCase();
+      final amount = (entry['order_amount'] as num).toInt();
+      final walletDelta = (entry['wallet_delta'] as num).toInt();
+      final cash = (entry['cash_amount'] as num).toInt();
+      final balanceUsed = (entry['balance_amount'] as num).toInt();
+      final fee = (entry['platform_fee'] as num).toInt();
+      final income = (entry['service_income'] as num).toInt();
+      final paymentMethod = entry['method'] == 'BANK'
+          ? 'Chuyển khoản'
+          : cash > 0
+          ? 'Tiền mặt'
+          : 'Số dư TaskLy';
+      final signed = walletDelta > 0
+          ? '+'
+          : walletDelta < 0
+          ? '−'
+          : '';
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Quyết toán dịch vụ',
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+            ),
+            const SizedBox(height: 4),
+            Text('${entry['service_name']} · #$orderCode'),
+            Text('$date · $paymentMethod'),
+            const SizedBox(height: 10),
+            Text('Giá trị đơn  ${_formatMoney(amount)}'),
+            if (balanceUsed > 0)
+              Text('Khách dùng số dư  ${_formatMoney(balanceUsed)}'),
+            if (cash > 0)
+              Text(
+                '${entry['payment_status'] == 'PAID' ? 'Đã nhận tiền mặt' : 'Tiền mặt cần thu'}  ${_formatMoney(cash)}',
+              ),
+            Text('Phí nền tảng  ${_formatMoney(fee)}'),
+            Text('Thu nhập sau phí  ${_formatMoney(income)}'),
+            const SizedBox(height: 6),
+            Text(
+              'Biến động ví  $signed${_formatMoney(walletDelta.abs())}',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: walletDelta < 0
+                    ? const Color(0xFFB45309)
+                    : const Color(0xFF1D4ED8),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final deposit = entry['type'] == 'DEPOSIT';
+    final legacySettlement =
+        (entry['note'] as String?)?.startsWith('Quyết toán đơn #') == true &&
+        const {
+          'Phí đơn tiền mặt',
+          'Thu nhập dịch vụ',
+        }.contains(entry['method']);
+    final title = legacySettlement
+        ? entry['method'] as String
+        : deposit
+        ? 'Nạp tiền'
+        : 'Rút tiền';
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(
+        deposit
+            ? Icons.add_circle_outline_rounded
+            : Icons.arrow_downward_rounded,
+        color: const Color(0xFF2563EB),
+      ),
+      title: Text(title),
+      subtitle: Text(
+        '${_statusLabel(entry['status'].toString())}\n$date${entry['note'] == null ? '' : '\n${entry['note']}'}',
+      ),
+      trailing: Text(
+        '${deposit ? '+' : '-'}${_formatMoney((entry['amount'] as num).toInt())}',
+        style: const TextStyle(fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+
   Future<void> _showWalletHistory() async {
-    await _loadWallet();
-    if (!mounted) return;
+    var history = _fetchWalletHistory();
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -98,10 +204,8 @@ class _PartnerBenefitsState extends State<PartnerBenefits> {
                       ),
                       IconButton(
                         tooltip: 'Làm mới',
-                        onPressed: () async {
-                          await _loadWallet();
-                          if (context.mounted) updateSheet(() {});
-                        },
+                        onPressed: () =>
+                            updateSheet(() => history = _fetchWalletHistory()),
                         icon: const Icon(Icons.refresh_rounded),
                       ),
                       IconButton(
@@ -111,41 +215,37 @@ class _PartnerBenefitsState extends State<PartnerBenefits> {
                       ),
                     ],
                   ),
-                  if (_walletError != null) Text(_walletError!),
                   const SizedBox(height: 16),
                   Expanded(
-                    child: _walletHistory.isEmpty
-                        ? const Center(child: Text('Chưa có giao dịch.'))
-                        : ListView.separated(
-                            itemCount: _walletHistory.length,
-                            separatorBuilder: (_, _) => const Divider(),
-                            itemBuilder: (context, index) {
-                              final tx = _walletHistory[index];
-                              final deposit = tx['type'] == 'DEPOSIT';
-                              final at = DateTime.tryParse(
-                                tx['created_at'].toString(),
-                              )?.toLocal();
-                              return ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: Icon(
-                                  deposit
-                                      ? Icons.add_circle_outline_rounded
-                                      : Icons.arrow_downward_rounded,
-                                  color: const Color(0xFF2563EB),
-                                ),
-                                title: Text(deposit ? 'Nạp tiền' : 'Rút tiền'),
-                                subtitle: Text(
-                                  '${_statusLabel(tx['status'].toString())}\n${at == null ? '' : '${at.day}/${at.month}/${at.year} ${at.hour}:${at.minute.toString().padLeft(2, '0')}'}${tx['note'] == null ? '' : '\n${tx['note']}'}',
-                                ),
-                                trailing: Text(
-                                  '${deposit ? '+' : '-'}${_formatMoney((tx['amount'] as num).toInt())}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
+                    child: FutureBuilder<List<Map>>(
+                      future: history,
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState ==
+                            ConnectionState.waiting) {
+                          return const Center(
+                            child: CircularProgressIndicator(),
+                          );
+                        }
+                        if (snapshot.hasError) {
+                          return const Center(
+                            child: Text(
+                              'Không thể tải lịch sử giao dịch. Vui lòng làm mới.',
+                            ),
+                          );
+                        }
+                        final rows = snapshot.data ?? const [];
+                        if (rows.isEmpty)
+                          return const Center(
+                            child: Text('Chưa có giao dịch.'),
+                          );
+                        return ListView.separated(
+                          itemCount: rows.length,
+                          separatorBuilder: (_, _) => const Divider(),
+                          itemBuilder: (context, index) =>
+                              _historyRow(rows[index]),
+                        );
+                      },
+                    ),
                   ),
                 ],
               ),
