@@ -13,12 +13,17 @@ public class OtpMailSender {
     private final JavaMailSender mailSender;
     private final String from;
     private final int ttlMinutes;
+    private final String provider;
+    private final GmailOtpTransport gmail;
 
     public OtpMailSender(JavaMailSender mailSender, @Value("${app.mail.from}") String from,
-                         @Value("${app.auth.otp-ttl-minutes}") int ttlMinutes) {
+                         @Value("${app.auth.otp-ttl-minutes}") int ttlMinutes,
+                         @Value("${MAIL_PROVIDER:smtp}") String provider, GmailOtpTransport gmail) {
         this.mailSender = mailSender;
         this.from = from;
         this.ttlMinutes = ttlMinutes;
+        this.provider = provider.trim().toLowerCase(java.util.Locale.ROOT);
+        this.gmail = gmail;
     }
 
     public void sendVerification(String email, String code) {
@@ -30,17 +35,28 @@ public class OtpMailSender {
     }
 
     private void send(String email, String subject, String body) {
-        SimpleMailMessage message = new SimpleMailMessage();
-        message.setFrom(from);
-        message.setTo(email);
-        message.setSubject(subject);
-        message.setText(body + ".\nMã có hiệu lực trong " + ttlMinutes
-                + " phút. Không chia sẻ mã này với bất kỳ ai.\nNếu bạn không yêu cầu, hãy bỏ qua email này.");
-        try {
-            mailSender.send(message);
-        } catch (MailException failure) {
-            throw new DomainException("EMAIL_DELIVERY_FAILED",
-                    "Chưa gửi được email xác minh. Vui lòng thử lại sau.", HttpStatus.SERVICE_UNAVAILABLE);
+        String text = body + ".\nMã có hiệu lực trong " + ttlMinutes
+                + " phút. Không chia sẻ mã này với bất kỳ ai.\nNếu bạn không yêu cầu, hãy bỏ qua email này.";
+        switch (provider) {
+            case "gmail" -> gmail.send(from, email, subject, text);
+            case "smtp" -> {
+                var message = new SimpleMailMessage();
+                message.setFrom(from);
+                message.setTo(email);
+                message.setSubject(subject);
+                message.setText(text);
+                try {
+                    mailSender.send(message);
+                } catch (MailException failure) {
+                    throw deliveryFailed();
+                }
+            }
+            default -> throw deliveryFailed();
         }
+    }
+
+    static DomainException deliveryFailed() {
+        return new DomainException("EMAIL_DELIVERY_FAILED",
+                "Chưa gửi được email xác minh. Vui lòng thử lại sau.", HttpStatus.SERVICE_UNAVAILABLE);
     }
 }
