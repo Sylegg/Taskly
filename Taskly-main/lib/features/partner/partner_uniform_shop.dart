@@ -2014,7 +2014,9 @@ class _OrderHistoryModalState extends State<_OrderHistoryModal> {
                                 ),
                               ],
                             ),
-                            if (isReserved && !isPaid) ...[
+                            if (isReserved &&
+                                !isPaid &&
+                                order['payment_method'] == 'ONLINE') ...[
                               const SizedBox(height: 10),
                               FilledButton.icon(
                                 onPressed: busy
@@ -2023,6 +2025,8 @@ class _OrderHistoryModalState extends State<_OrderHistoryModal> {
                                 icon: const Icon(Icons.check_circle_outline),
                                 label: const Text('Thanh toán giả lập'),
                               ),
+                            ],
+                            if (isReserved && !isPaid) ...[
                               const SizedBox(height: 10),
                               Row(
                                 children: [
@@ -2032,10 +2036,12 @@ class _OrderHistoryModalState extends State<_OrderHistoryModal> {
                                     color: Color(0xFF64748B),
                                   ),
                                   const SizedBox(width: 4),
-                                  const Expanded(
+                                  Expanded(
                                     child: Text(
-                                      'Vui lòng ghé TaskLy Hub để thanh toán & nhận đồng phục',
-                                      style: TextStyle(
+                                      order['payment_method'] == 'ONLINE'
+                                          ? 'Bạn có thể hủy đơn khi chưa thanh toán.'
+                                          : 'Thanh toán tại TaskLy Hub. Admin sẽ xác nhận sau khi thu tiền.',
+                                      style: const TextStyle(
                                         fontSize: 11,
                                         color: Color(0xFF64748B),
                                       ),

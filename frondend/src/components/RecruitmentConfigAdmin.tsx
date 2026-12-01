@@ -147,10 +147,10 @@ export default function RecruitmentConfigAdmin({ uniformOnly = false }: { unifor
     setBusy(true);
     setError('');
     try {
-      await api(`uniform-orders/${orderId}/confirm-office-payment`, 'POST');
+      const confirmed = await api(`uniform-orders/${orderId}/confirm-office-payment`, 'POST');
       await load();
       if (selectedOrder?.id === orderId) {
-        setSelectedOrder(prev => prev ? { ...prev, payment_status: 'PAID' } : null);
+        setSelectedOrder(prev => prev?.id === orderId ? { ...prev, ...confirmed } : prev);
       }
     } catch (e) {
       setError((e as Error).message);
@@ -927,10 +927,10 @@ export default function RecruitmentConfigAdmin({ uniformOnly = false }: { unifor
                                     type="button"
                                     className="order-btn-action pay"
                                     disabled={busy}
-                                    title="Xác nhận đã thu tiền mặt tại văn phòng"
+                                    title="Xác nhận đã thanh toán tại văn phòng"
                                     onClick={() => void confirmOfficePayment(order.id)}
                                   >
-                                    <DollarSign size={13} /> Thu tiền
+                                    <DollarSign size={13} /> Xác nhận đã thanh toán
                                   </button>
                                 )}
                                 {canHandover && (
@@ -1348,7 +1348,7 @@ export default function RecruitmentConfigAdmin({ uniformOnly = false }: { unifor
                 disabled={busy}
                 onClick={() => void confirmOfficePayment(selectedOrder.id)}
               >
-                <DollarSign size={15} /> Xác nhận thu tiền mặt
+                <DollarSign size={15} /> Xác nhận đã thanh toán
               </button>
             )}
             {selectedOrder.status === 'RESERVED' && (selectedOrder.payment_status === 'PAID' || selectedOrder.payment_status === 'WAIVED') && (

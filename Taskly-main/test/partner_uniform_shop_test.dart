@@ -9,6 +9,33 @@ import 'package:taskly_mobile/features/partner/partner_uniform_shop.dart';
 import 'package:taskly_mobile/features/partner/recruitment_uniform.dart';
 
 void main() {
+  testWidgets('Office orders tell the Partner to pay at the Hub', (tester) async {
+    tester.view.physicalSize = const Size(640, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final session = Session(api: Api(base: 'http://test/api/v1', client: MockClient((request) async {
+      final orders = request.url.path.endsWith('/uniform-orders') ? [
+        {'id': 'order', 'name': 'Áo', 'size': 'L', 'price': 50000,
+          'status': 'RESERVED', 'payment_status': 'PENDING', 'payment_method': 'AT_OFFICE'},
+      ] : [];
+      return http.Response(jsonEncode({'success': true, 'data': orders}), 200,
+        headers: {'content-type': 'application/json; charset=utf-8'});
+    })))
+      ..access = 'test-token'
+      ..expires = DateTime.now().add(const Duration(hours: 1));
+    addTearDown(session.dispose);
+    await tester.pumpWidget(MaterialApp(home: PartnerUniformShop(session: session)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Đơn của tôi'));
+    await tester.pumpAndSettle();
+    expect(find.text('Thanh toán giả lập'), findsNothing);
+    expect(find.textContaining('Admin sẽ xác nhận sau khi thu tiền'), findsOneWidget);
+    expect(find.text('Hủy đơn'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('PartnerUniformShop displays packages and items, filters properly', (tester) async {
     tester.view.physicalSize = const Size(800, 1200);
     tester.view.devicePixelRatio = 1;

@@ -532,14 +532,14 @@ class RecruitmentIntegrationTest {
   org.junit.jupiter.api.Assertions.assertEquals(2,uniforms.orders(u.getId()).size());
   org.junit.jupiter.api.Assertions.assertThrows(com.taskly.common.exception.DomainException.class,()->uniforms.order(u.getId(),new RecruitmentUniformService.OrderWrite(pack,"M","ONLINE","third")));
   org.junit.jupiter.api.Assertions.assertEquals(2,db.queryForObject("SELECT stock FROM partner_uniform_inventory WHERE package_id=? AND size='M'",Integer.class,pack));
-  uniforms.sandboxPay(u.getId(),(UUID)first.get("id"),new RecruitmentUniformService.Payment("SUCCESS"));
+  uniforms.confirmOffice(admin.getId(),(UUID)first.get("id"));
   uniforms.sandboxPay(u.getId(),(UUID)second.get("id"),new RecruitmentUniformService.Payment("FAILURE"));
   org.junit.jupiter.api.Assertions.assertTrue(recruitment.current(u.getId()).eligibility().get("uniform_resolved"));
   uniforms.cancel(u.getId(),(UUID)second.get("id"));
   uniforms.order(u.getId(),new RecruitmentUniformService.OrderWrite(pack,"M","ONLINE","third"));
   org.junit.jupiter.api.Assertions.assertEquals(3,uniforms.orders(u.getId()).size());
  }
- @Test void uniformsReserveStockAndAllowExplicitSandboxPayment() throws Exception {
+ @Test void uniformsReserveStockAndRequireStaffToConfirmOfficePayment() throws Exception {
   var u=user(true);var admin=user(true);var a=UUID.fromString(json.readTree(call(u.getId(),"GET","/api/v1/partner/onboarding",null)).get("data").get("id").asText());
   var pack=UUID.randomUUID();uniforms.save(admin.getId(),pack,new RecruitmentUniformService.PackageWrite("Gói mẫu","Đồng phục demo",100,"Giá minh họa, không ưu tiên việc",true,0,Map.of("M",1)));
   org.junit.jupiter.api.Assertions.assertThrows(com.taskly.common.exception.DomainException.class,()->uniforms.order(u.getId(),new RecruitmentUniformService.OrderWrite(pack,"M","AT_OFFICE","order")));
@@ -548,8 +548,14 @@ class RecruitmentIntegrationTest {
   org.junit.jupiter.api.Assertions.assertEquals("PENDING",order.get("payment_status"));
   uniforms.order(u.getId(),new RecruitmentUniformService.OrderWrite(pack,"M","AT_OFFICE","order"));
   org.junit.jupiter.api.Assertions.assertEquals(0,db.queryForObject("SELECT stock FROM partner_uniform_inventory WHERE package_id=? AND size='M'",Integer.class,pack));
-  org.junit.jupiter.api.Assertions.assertEquals("PAID",uniforms.sandboxPay(u.getId(),id,new RecruitmentUniformService.Payment("SUCCESS")).get("payment_status"));
-  uniforms.confirmOffice(admin.getId(),id);uniforms.confirmOffice(admin.getId(),id);
+  org.junit.jupiter.api.Assertions.assertThrows(com.taskly.common.exception.DomainException.class,
+    ()->uniforms.sandboxPay(u.getId(),id,new RecruitmentUniformService.Payment("SUCCESS")));
+  var confirmRoute="/api/v1/admin/recruitment/uniform-orders/"+id+"/confirm-office-payment";
+  mvc.perform(post(confirmRoute).with(jwt().jwt(token->token.subject(u.getId().toString()))))
+    .andExpect(status().isForbidden());
+  var confirmed=json.readTree(call(admin.getId(),"POST",confirmRoute,null,"RECRUITMENT_FINANCE")).get("data");
+  org.junit.jupiter.api.Assertions.assertEquals("PAID",confirmed.get("payment_status").asText());
+  org.junit.jupiter.api.Assertions.assertEquals(confirmed.get("receipt_id").asText(),uniforms.confirmOffice(admin.getId(),id).get("receipt_id").toString());
   org.junit.jupiter.api.Assertions.assertTrue(db.queryForObject("SELECT uniform_resolved FROM partner_applications WHERE id=?",Boolean.class,a));
  }
  @Test void receptionCanConfirmMissingDocumentsWithoutReopeningAnActiveApplication() throws Exception {
